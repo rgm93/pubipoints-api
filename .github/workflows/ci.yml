@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  client-typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install
+      - name: Typecheck del cliente
+        run: npm run typecheck
+      - name: Verificar que dist está actualizado
+        run: |
+          npm run build
+          git diff --exit-code packages/client/dist
+
+  openapi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar spec OpenAPI
+        run: npx --yes @redocly/cli@latest lint openapi.yaml

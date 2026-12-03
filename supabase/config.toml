@@ -1,0 +1,28 @@
+project_id = "flyqqxrkgebekbcrloxy"
+
+# Configuración de las edge functions de PubiPoints.
+# Replica la config de brew-pay-web-app/supabase/config.toml (repo que posee el
+# backend hoy), más las entradas que solo existían en brew-pay-native-app.
+# Las migraciones de base de datos siguen viviendo en brew-pay-web-app/supabase/migrations.
+
+[functions.monei-payment]
+verify_jwt = false
+
+[functions.validate-drink]
+verify_jwt = false
+
+[functions.validate-brewpay]
+verify_jwt = true
+
+[functions.update-wallet-pass]
+verify_jwt = false
+
+[functions.cancel-transaction]
+verify_jwt = true
+
+# Entradas presentes solo en brew-pay-native-app:
+[functions.get-pub-by-nfc-tag]
+verify_jwt = false
+
+[functions.validate-nfc-transaction]
+verify_jwt = false
