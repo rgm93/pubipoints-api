@@ -26,29 +26,6 @@ export declare class PubiPointsError extends Error {
     status: number;
     constructor(message: string, status: number);
 }
-export interface CreatePaymentRequest {
-    amount: number;
-    currency: string;
-    orderId: string;
-    description: string;
-    userId: string;
-    paymentMethod: string;
-    pubId?: string;
-}
-export interface CreatePaymentResponse {
-    paymentId: string;
-    clientSecret: string;
-    redirectUrl: string;
-    status: string;
-}
-export interface ConfirmPaymentRequest {
-    paymentId: string;
-    paymentToken?: string;
-    userId: string;
-}
-export interface PaymentStatusRequest {
-    paymentId: string;
-}
 export interface ValidateTransactionRequest {
     transactionCode: string | number;
 }
@@ -145,9 +122,6 @@ export interface VerifyRecaptchaResponse {
     error?: string;
 }
 export interface PubiPointsClient {
-    createPayment(req: CreatePaymentRequest): Promise<CreatePaymentResponse>;
-    confirmPayment(req: ConfirmPaymentRequest): Promise<Record<string, unknown>>;
-    getPaymentStatus(req: PaymentStatusRequest): Promise<Record<string, unknown>>;
     validateBrewpay(req: ValidateTransactionRequest): Promise<ValidateTransactionResponse>;
     validateNfcTransaction(req: ValidateNfcTransactionRequest): Promise<ValidateTransactionResponse>;
     awardPoints(req: AwardPointsRequest): Promise<AwardPointsResponse>;

@@ -42,7 +42,7 @@ No hay tests automatizados; la CI valida la spec y el typecheck.
 - No inventar endpoints: la spec documenta lo que las funciones realmente hacen.
 - Spec agnóstica de negocio: "negocio" en vez de "pub" salvo en nombres de
   campos reales (`pub_id`, etc.), que no cambian.
-- **Nunca** commitear secretos (MONEI, service keys, tokens de wallet). Las
+- **Nunca** commitear secretos (service keys, tokens de wallet). Las
   funciones leen los secrets del proyecto Supabase en runtime.
 - No desplegar a Supabase desde sesiones cloud salvo petición explícita: solo
   código y PRs.

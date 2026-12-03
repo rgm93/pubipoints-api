@@ -47,12 +47,6 @@ const pubipoints = createPubiPointsClient({
 // Cancelar una transacción pendiente
 await pubipoints.cancelTransaction({ transactionId });
 
-// Crear y confirmar un pago MONEI
-const payment = await pubipoints.createPayment({
-  amount: 5.5, currency: 'EUR', orderId, description, userId, paymentMethod: 'card', pubId,
-});
-await pubipoints.confirmPayment({ paymentId: payment.paymentId, userId });
-
 // Fidelización
 await pubipoints.validateBrewpay({ transactionCode });
 await pubipoints.validateNfcTransaction({ transactionCode, nfcTagId, userLatitude, userLongitude });
@@ -80,7 +74,7 @@ supabase functions deploy               # todas
 supabase functions deploy cancel-transaction   # una sola
 ```
 
-Los secrets (MONEI, wallet, service role…) viven en el proyecto Supabase
+Los secrets (wallet, service role…) viven en el proyecto Supabase
 (`supabase secrets set`); **nunca se commitean en este repo**. Las migraciones
 de base de datos se mantienen en `brew-pay-web-app/supabase/migrations`.
 

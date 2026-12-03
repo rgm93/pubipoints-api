@@ -20,115 +20,12 @@ servers:
 # llevan `security: bearerAuth` propio; por eso la raíz no exige auth global.
 security: []
 tags:
-  - name: Pagos
   - name: Fidelización
   - name: NFC
   - name: Wallet
   - name: Cuenta
   - name: Interno
 paths:
-  /v1/monei-payment/create:
-    post:
-      tags: [Pagos]
-      summary: Crear un pago en la pasarela MONEI
-      description: |
-        Crea el pago en MONEI, lo registra en `payments` y, si incluye `pubId`,
-        crea la transacción del negocio en `pub_transactions` con los puntos
-        calculados (`amount * points_per_euro`).
-      operationId: createPayment
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [amount, currency, orderId, description, userId, paymentMethod]
-              properties:
-                amount: { type: number, description: Importe en euros (se convierte a céntimos) }
-                currency: { type: string, example: EUR }
-                orderId: { type: string }
-                description: { type: string }
-                userId: { type: string, format: uuid }
-                paymentMethod: { type: string, example: card }
-                pubId: { type: string, format: uuid, description: Negocio asociado (opcional) }
-      responses:
-        '200':
-          description: Pago creado
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  paymentId: { type: string }
-                  clientSecret: { type: string }
-                  redirectUrl: { type: string }
-                  status: { type: string, example: PENDING }
-        '500': { $ref: '#/components/responses/Error' }
-  /v1/monei-payment/confirm:
-    post:
-      tags: [Pagos]
-      summary: Confirmar un pago MONEI y otorgar puntos
-      description: |
-        Consulta el estado del pago en MONEI, actualiza `payments` y, si el pago
-        es `SUCCEEDED` y pertenece a un negocio, marca la transacción como
-        `completed` y suma los puntos al usuario en `user_pub_points`.
-      operationId: confirmPayment
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [paymentId, userId]
-              properties:
-                paymentId: { type: string }
-                paymentToken: { type: string }
-                userId: { type: string, format: uuid }
-      responses:
-        '200':
-          description: Objeto de pago de MONEI (estado actualizado)
-          content:
-            application/json:
-              schema: { type: object, additionalProperties: true }
-        '500': { $ref: '#/components/responses/Error' }
-  /v1/monei-payment/status:
-    post:
-      tags: [Pagos]
-      summary: Consultar el estado de un pago MONEI
-      operationId: getPaymentStatus
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [paymentId]
-              properties:
-                paymentId: { type: string }
-      responses:
-        '200':
-          description: Objeto de pago de MONEI
-          content:
-            application/json:
-              schema: { type: object, additionalProperties: true }
-        '500': { $ref: '#/components/responses/Error' }
-  /v1/monei-payment/callback:
-    post:
-      tags: [Interno]
-      summary: Webhook de MONEI
-      description: Recibe el callback de MONEI y actualiza el estado del pago en `payments`. Devuelve `OK` en texto plano.
-      operationId: moneiCallback
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                id: { type: string }
-                status: { type: string }
-      responses:
-        '200': { description: OK }
   /v1/validate-brewpay:
     post:
       tags: [Fidelización]
@@ -203,7 +100,7 @@ paths:
           description: Cooldown activo (10 min)
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '500': { $ref: '#/components/responses/Error' }
-  /v1/validate-drinks:
+  /v1/validate-drink:
     post:
       tags: [Fidelización]
       summary: Otorgar puntos validando un código digital
@@ -485,29 +382,6 @@ paths:
                 email: { type: string }
                 token: { type: string }
                 type: { type: string, example: signup }
-      responses:
-        '200': { description: Procesado }
-  /v1/pub-scheduler:
-    post:
-      tags: [Interno]
-      summary: Cron de apertura/cierre de negocios
-      description: Tarea programada que abre/cierra negocios según sus horarios.
-      operationId: pubScheduler
-      responses:
-        '200': { description: Procesado }
-  /v1/pub-status-monitor:
-    post:
-      tags: [Interno]
-      summary: Monitor del estado de negocios
-      description: Tarea programada que monitoriza el estado de los negocios.
-      operationId: pubStatusMonitor
-      responses:
-        '200': { description: Procesado }
-  /v1/test-wallet-auth:
-    post:
-      tags: [Interno]
-      summary: Endpoint de diagnóstico del servicio de wallet
-      operationId: testWalletAuth
       responses:
         '200': { description: Procesado }
 components:

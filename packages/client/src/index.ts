@@ -35,33 +35,6 @@ export class PubiPointsError extends Error {
 
 // ---------- Tipos de request/response (deducidos de las edge functions) ----------
 
-export interface CreatePaymentRequest {
-  amount: number;
-  currency: string;
-  orderId: string;
-  description: string;
-  userId: string;
-  paymentMethod: string;
-  pubId?: string;
-}
-
-export interface CreatePaymentResponse {
-  paymentId: string;
-  clientSecret: string;
-  redirectUrl: string;
-  status: string;
-}
-
-export interface ConfirmPaymentRequest {
-  paymentId: string;
-  paymentToken?: string;
-  userId: string;
-}
-
-export interface PaymentStatusRequest {
-  paymentId: string;
-}
-
 export interface ValidateTransactionRequest {
   transactionCode: string | number;
 }
@@ -179,9 +152,6 @@ export interface VerifyRecaptchaResponse {
 const DEFAULT_BASE_URL = 'https://flyqqxrkgebekbcrloxy.supabase.co/functions/v1';
 
 export interface PubiPointsClient {
-  createPayment(req: CreatePaymentRequest): Promise<CreatePaymentResponse>;
-  confirmPayment(req: ConfirmPaymentRequest): Promise<Record<string, unknown>>;
-  getPaymentStatus(req: PaymentStatusRequest): Promise<Record<string, unknown>>;
   validateBrewpay(req: ValidateTransactionRequest): Promise<ValidateTransactionResponse>;
   validateNfcTransaction(req: ValidateNfcTransactionRequest): Promise<ValidateTransactionResponse>;
   awardPoints(req: AwardPointsRequest): Promise<AwardPointsResponse>;
@@ -235,12 +205,6 @@ export function createPubiPointsClient(options: PubiPointsClientOptions = {}): P
   }
 
   return {
-    createPayment: req =>
-      call<CreatePaymentResponse>('monei-payment/create', req, false),
-    confirmPayment: req =>
-      call<Record<string, unknown>>('monei-payment/confirm', req, false),
-    getPaymentStatus: req =>
-      call<Record<string, unknown>>('monei-payment/status', req, false),
     validateBrewpay: req =>
       call<ValidateTransactionResponse>('validate-brewpay', {
         transactionCode: req.transactionCode,
@@ -253,7 +217,7 @@ export function createPubiPointsClient(options: PubiPointsClientOptions = {}): P
         userLongitude: req.userLongitude,
       }),
     awardPoints: req =>
-      call<AwardPointsResponse>('validate-drinks', {
+      call<AwardPointsResponse>('validate-drink', {
         client_user_id: req.clientUserId,
         pub_id: req.businessId,
         points: req.points,

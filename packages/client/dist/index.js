@@ -52,9 +52,6 @@ export function createPubiPointsClient(options = {}) {
         return data;
     }
     return {
-        createPayment: req => call('monei-payment/create', req, false),
-        confirmPayment: req => call('monei-payment/confirm', req, false),
-        getPaymentStatus: req => call('monei-payment/status', req, false),
         validateBrewpay: req => call('validate-brewpay', {
             transactionCode: req.transactionCode,
         }),
@@ -64,7 +61,7 @@ export function createPubiPointsClient(options = {}) {
             userLatitude: req.userLatitude,
             userLongitude: req.userLongitude,
         }),
-        awardPoints: req => call('validate-drinks', {
+        awardPoints: req => call('validate-drink', {
             client_user_id: req.clientUserId,
             pub_id: req.businessId,
             points: req.points,
