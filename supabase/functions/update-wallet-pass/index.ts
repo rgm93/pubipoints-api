@@ -1,0 +1,143 @@
+import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+const j = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+
+async function computeSerialNumber(userId: string, pubId: string) {
+  const data = new TextEncoder().encode(userId + ':' + pubId);
+  const buf = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(buf))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 32);
+}
+
+async function computePassAuthToken(secret: string, serial: string) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(serial));
+  return Array.from(new Uint8Array(sig))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 32);
+}
+
+// Regenerate the .pkpass with the new balance, store it, and ask the wallet
+// service to push an update so installed passes refresh without re-adding.
+// Called by the user_pub_points trigger on every balance change.
+async function updateWalletPass(supabase: any, userId: string, pubId: string, points: number) {
+  const svcUrl = (Deno.env.get('WALLET_PASS_SERVICE_URL') ?? '').replace(/\/$/, '');
+  const svcToken = Deno.env.get('WALLET_PASS_SERVICE_TOKEN') ?? '';
+  const wsSvcUrl = Deno.env.get('WALLET_WEB_SERVICE_URL') ?? '';
+  const authSecret = Deno.env.get('WALLET_PASS_AUTH_SECRET') ?? '';
+  const passTypeId = Deno.env.get('APPLE_PASS_TYPE_IDENTIFIER') ?? '';
+  const appUrl = (Deno.env.get('PUBLIC_APP_URL') ?? 'https://app.pubify.es').replace(/\/$/, '');
+  if (!svcUrl || !svcToken) {
+    console.warn('[wallet] service not configured, skipping');
+    return;
+  }
+
+  const { data: pub } = await supabase.from('pubs').select('*').eq('id', pubId).single();
+  if (!pub) {
+    console.warn('[wallet] pub not found:', pubId);
+    return;
+  }
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('email')
+    .eq('id', userId)
+    .single();
+
+  const serial = await computeSerialNumber(userId, pubId);
+  const authToken =
+    wsSvcUrl && authSecret ? await computePassAuthToken(authSecret, serial) : undefined;
+
+  const passRes = await fetch(svcUrl + '/generate-pass', {
+    method: 'POST',
+    headers: { 'Authorization': 'Bearer ' + svcToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      user: { id: userId, email: profile?.email ?? '' },
+      pub: { ...pub, logo_url: pub.logo_url || null },
+      points,
+      deepLink: 'pubify://pub/' + pubId,
+      webUrl: appUrl + '/pub/' + pubId,
+      ...(wsSvcUrl ? { webServiceURL: wsSvcUrl } : {}),
+      ...(authToken ? { authenticationToken: authToken } : {}),
+    }),
+  });
+  if (!passRes.ok) {
+    console.warn('[wallet] generate-pass failed:', passRes.status);
+    return;
+  }
+
+  await supabase.storage
+    .from('wallet-passes')
+    .upload(userId + '/' + pubId + '.pkpass', await passRes.arrayBuffer(), {
+      contentType: 'application/vnd.apple.pkpass',
+      upsert: true,
+    });
+
+  await supabase
+    .from('wallet_serials')
+    .upsert(
+      { serial_number: serial, user_id: userId, pub_id: pubId, user_email: profile?.email ?? '' },
+      { onConflict: 'serial_number' },
+    );
+
+  if (passTypeId) {
+    const pushRes = await fetch(svcUrl + '/push-update', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + svcToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serial_number: serial, pass_type_id: passTypeId }),
+    });
+    if (!pushRes.ok) console.warn('[wallet] push-update failed:', pushRes.status);
+  }
+  console.log('[wallet] Pass updated for', userId, 'points:', points);
+}
+
+serve(async req => {
+  if (req.method === 'OPTIONS') {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    // Only the DB trigger may invoke this — it authenticates with a shared
+    // secret (vault → x-trigger-secret header), not a user JWT.
+    const triggerSecret = Deno.env.get('WALLET_TRIGGER_SECRET') ?? '';
+    if (!triggerSecret || req.headers.get('x-trigger-secret') !== triggerSecret) {
+      return j({ error: 'Unauthorized' }, 401);
+    }
+
+    const { user_id, pub_id, points } = await req.json();
+    if (!user_id || !pub_id || points === undefined || points === null) {
+      return j({ error: 'user_id, pub_id and points are required' }, 400);
+    }
+
+    const supabase = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+    );
+
+    await updateWalletPass(supabase, user_id, pub_id, points);
+    return j({ success: true });
+  } catch (error: unknown) {
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+    console.error('[wallet] update error:', error);
+    return j({ error: errorMessage }, 500);
+  }
+});

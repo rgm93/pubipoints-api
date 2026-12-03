@@ -1,0 +1,415 @@
+openapi: 3.0.3
+info:
+  title: PubiPoints API
+  description: |
+    API compartida de pagos y fidelización del ecosistema **Pubify**.
+
+    Implementada como Supabase Edge Functions en el proyecto compartido
+    `flyqqxrkgebekbcrloxy`. Las rutas reales son
+    `https://flyqqxrkgebekbcrloxy.supabase.co/functions/v1/<función>`;
+    esta spec las documenta como `/v1/<función>`.
+
+    La spec es agnóstica de negocio: donde el código habla de "pub" se documenta
+    "negocio" (business), salvo en los nombres de campos reales que la API exige
+    (p.ej. `pub_id`), que se conservan tal cual.
+  version: 1.0.0
+servers:
+  - url: https://flyqqxrkgebekbcrloxy.supabase.co/functions
+    description: Supabase Edge Functions (proyecto compartido Pubify)
+# La mayoría de endpoints son públicos tras el gateway (verify_jwt = false) o
+# llevan `security: bearerAuth` propio; por eso la raíz no exige auth global.
+security: []
+tags:
+  - name: Fidelización
+  - name: NFC
+  - name: Wallet
+  - name: Cuenta
+  - name: Interno
+paths:
+  /v1/validate-brewpay:
+    post:
+      tags: [Fidelización]
+      summary: Validar una transacción por código (camarero)
+      description: |
+        Valida una transacción pendiente por su `transactionCode`. Si es un pago
+        con puntos (`points_earned < 0`) los descuenta del usuario; si es una
+        compra, los suma y actualiza `total_points_earned` del perfil. Marca la
+        transacción como `validated` por el camarero autenticado.
+      operationId: validateBrewpay
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transactionCode]
+              properties:
+                transactionCode: { type: string, description: Código de la transacción }
+      responses:
+        '200':
+          description: Transacción validada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidateTransactionResponse' }
+        '400':
+          description: Expirada o puntos insuficientes
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: No encontrada o ya validada
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '500': { $ref: '#/components/responses/Error' }
+  /v1/validate-nfc-transaction:
+    post:
+      tags: [NFC, Fidelización]
+      summary: Validar una transacción mediante tag NFC
+      description: |
+        Valida una transacción pendiente usando un tag NFC físico del negocio.
+        Aplica cooldown de 10 minutos por usuario/tag, verifica el modo de
+        validación del negocio, la distancia del usuario al tag (Haversine,
+        radio `location_radius_meters` o 50 m) y que la transacción pertenece
+        al mismo negocio. Suma o descuenta puntos, registra la validación en
+        `nfc_validations` y marca la transacción como `validated` con método `nfc`.
+      operationId: validateNfcTransaction
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transactionCode, nfcTagId]
+              properties:
+                transactionCode: { type: string }
+                nfcTagId: { type: string, format: uuid, description: ID interno del tag (tabla `nfc_tags`) }
+                userLatitude: { type: number }
+                userLongitude: { type: number }
+      responses:
+        '200':
+          description: Transacción validada vía NFC
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidateTransactionResponse' }
+        '400':
+          description: "Modo manual, demasiado lejos, pub incorrecto, expirada o puntos insuficientes"
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: Tag o transacción no encontrados
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '429':
+          description: Cooldown activo (10 min)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '500': { $ref: '#/components/responses/Error' }
+  /v1/validate-drink:
+    post:
+      tags: [Fidelización]
+      summary: Otorgar puntos validando un código digital
+      description: |
+        Busca una transacción pendiente por `code` y `pub_id`, la marca como
+        validada y hace upsert de los puntos del usuario en `user_pub_points`.
+      operationId: awardPoints
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_user_id, pub_id, points, code]
+              properties:
+                client_user_id: { type: string, format: uuid }
+                pub_id: { type: string, format: uuid, description: ID del negocio }
+                points: { type: integer }
+                code: { type: string }
+                waiter_user_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Puntos otorgados
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { ok: { type: boolean } }
+        '400':
+          description: Código inválido/usado o error
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /v1/get-pub-by-nfc-tag:
+    post:
+      tags: [NFC]
+      summary: Resolver el negocio asociado a un tag NFC
+      description: |
+        Devuelve el negocio y la ubicación del tag a partir del identificador
+        físico `tagId`. Falla si el tag está inactivo o el negocio usa
+        validación manual.
+      operationId: getPubByNfcTag
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tagId]
+              properties:
+                tagId: { type: string, description: Identificador físico del tag NFC }
+      responses:
+        '200':
+          description: Negocio encontrado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  pub:
+                    type: object
+                    description: Negocio asociado al tag
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string }
+                      slug: { type: string }
+                      logo_url: { type: string, nullable: true }
+                      description: { type: string, nullable: true }
+                      points_per_euro: { type: number }
+                      is_active: { type: boolean }
+                      validation_mode: { type: string, enum: [manual, nfc, both] }
+                  nfcTag:
+                    type: object
+                    properties:
+                      id: { type: string, format: uuid }
+                      location_name: { type: string, nullable: true }
+                      latitude: { type: number, nullable: true }
+                      longitude: { type: number, nullable: true }
+                      location_radius_meters: { type: number, nullable: true }
+        '400':
+          description: El negocio no admite validación NFC
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: Tag no encontrado o inactivo
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '500': { $ref: '#/components/responses/Error' }
+  /v1/generate-wallet-pass:
+    post:
+      tags: [Wallet]
+      summary: Generar un pass de Apple/Google Wallet
+      description: |
+        Genera (o reutiliza en caché) el pass de fidelización del usuario para
+        un negocio llamando al microservicio de wallet. Apple: sube el `.pkpass`
+        al bucket `wallet-passes` y devuelve una URL firmada (1 h). Google:
+        devuelve la respuesta del servicio de wallet.
+      operationId: generateWalletPass
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pub_id]
+              properties:
+                pub_id: { type: string, format: uuid, description: ID del negocio }
+                platform: { type: string, enum: [apple, google], default: apple }
+                force_refresh: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Pass generado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  url: { type: string, description: URL firmada del .pkpass (Apple) }
+                  cached: { type: boolean }
+                  error: { type: string }
+        '400':
+          description: Falta pub_id
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401':
+          description: No autorizado
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /v1/cancel-transaction:
+    post:
+      tags: [Fidelización]
+      summary: Cancelar una transacción pendiente
+      description: |
+        Cancela una transacción del usuario autenticado si aún no está validada.
+        Idempotente: si ya está cancelada devuelve 200 con un mensaje.
+      operationId: cancelTransaction
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transactionId]
+              properties:
+                transactionId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Transacción cancelada (o ya cancelada)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  message: { type: string }
+                  pubId: { type: string, format: uuid }
+        '400':
+          description: No se puede cancelar una transacción validada
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: Transacción no encontrada
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '500': { $ref: '#/components/responses/Error' }
+  /v1/revoke-brewpay:
+    post:
+      tags: [Fidelización]
+      summary: Revocar una transacción validada (camarero)
+      description: |
+        Revierte los puntos de una transacción ya validada (descuenta los
+        ganados o reembolsa los gastados), la marca como `revoked` y crea una
+        notificación para el usuario.
+      operationId: revokeBrewpay
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transactionId]
+              properties:
+                transactionId: { type: string, format: uuid }
+                reason: { type: string }
+      responses:
+        '200':
+          description: Transacción revocada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  transaction:
+                    type: object
+                    properties:
+                      id: { type: string, format: uuid }
+                      pointsRevoked: { type: number }
+                      reason: { type: string, nullable: true }
+        '404':
+          description: No encontrada o no validada
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '500': { $ref: '#/components/responses/Error' }
+  /v1/delete-account:
+    post:
+      tags: [Cuenta]
+      summary: Eliminar la cuenta del usuario autenticado
+      description: |
+        Borra todas las filas del usuario en las tablas públicas, elimina sus
+        passes de wallet del storage y finalmente elimina el usuario de auth
+        (cascada a `profiles`).
+      operationId: deleteAccount
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Cuenta eliminada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { success: { type: boolean } }
+        '400':
+          description: Error al eliminar
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /v1/verify-recaptcha-v3:
+    post:
+      tags: [Cuenta]
+      summary: Verificar un token de reCAPTCHA v3
+      operationId: verifyRecaptcha
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        '200':
+          description: Resultado de la verificación
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  score: { type: number }
+                  error: { type: string }
+        '400':
+          description: Token requerido
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /v1/update-wallet-pass:
+    post:
+      tags: [Interno, Wallet]
+      summary: Regenerar el pass tras un cambio de saldo
+      description: Invocada por el trigger de `user_pub_points` en cada cambio de saldo. Regenera el `.pkpass` y pide al servicio de wallet que envíe una actualización push. No requiere JWT (`verify_jwt = false`).
+      operationId: updateWalletPass
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                user_id: { type: string, format: uuid }
+                pub_id: { type: string, format: uuid }
+                points: { type: number }
+      responses:
+        '200': { description: Procesado }
+  /v1/custom-email:
+    post:
+      tags: [Interno]
+      summary: Email transaccional personalizado (signup)
+      description: Hook de auth que personaliza los emails de confirmación.
+      operationId: customEmail
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email: { type: string }
+                token: { type: string }
+                type: { type: string, example: signup }
+      responses:
+        '200': { description: Procesado }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token de Supabase Auth del usuario (o del camarero).
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+    ValidateTransactionResponse:
+      type: object
+      properties:
+        success: { type: boolean }
+        transaction:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            points: { type: number, description: Puntos de la transacción (negativo si es pago con puntos) }
+            isPointsPayment: { type: boolean }
+            customer: { type: string, description: Email del cliente }
+  responses:
+    Error:
+      description: Error interno
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
