@@ -216,6 +216,16 @@ serve(async req => {
       if (notifRows.length) {
         await admin.from('notifications').insert(notifRows);
       }
+
+      const remindedUsers = [
+        ...new Set(sentLogRows.filter(r => r.type === 'points_reminder').map(r => r.user_id)),
+      ];
+      if (remindedUsers.length) {
+        await admin
+          .from('profiles')
+          .update({ points_reminder_notified_at: new Date().toISOString() })
+          .in('id', remindedUsers);
+      }
     }
 
     return json({ sent: sentLogRows.length, tickets: { data: allTickets } });
@@ -818,12 +828,6 @@ async function buildTargets(admin: any, type: string, record: any) {
 
       const pubIds = [...new Set(entries.map(([, v]) => v.pub_id))];
       const productsByPub = await productsForPubs(admin, pubIds);
-
-      const userIds = entries.map(([id]) => id);
-      await admin
-        .from('profiles')
-        .update({ points_reminder_notified_at: new Date().toISOString() })
-        .in('id', userIds);
 
       return entries.map(([userId, entry]) => {
         const pubName = pubNameById.get(entry.pub_id) ?? 'tu pub';
