@@ -158,33 +158,67 @@ serve(async req => {
     }
     if (!messages.length) return json({ sent: 0, skipped: 'no_tokens' });
 
-    const res = await fetch(EXPO_PUSH_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(messages),
-    });
-    const tickets = await res.json();
-    if (!res.ok) console.error('Expo push error:', tickets);
+    const EXPO_BATCH_SIZE = 100;
+    const sentLogRows: any[] = [];
+    const allTickets: any[] = [];
+    const deadTokens = new Set<string>();
 
-    const ticketList = tickets?.data ?? [];
-    logRows.forEach((row, i) => {
-      row.expo_ticket_id = ticketList[i]?.id ?? null;
-    });
-    await admin.from('push_log').insert(logRows);
+    for (let offset = 0; offset < messages.length; offset += EXPO_BATCH_SIZE) {
+      const batchMessages = messages.slice(offset, offset + EXPO_BATCH_SIZE);
+      const batchLogRows = logRows.slice(offset, offset + EXPO_BATCH_SIZE);
 
-    // Mirror into `notifications` — the shared in-app feed both apps read.
-    // push_log stays the ops log (tickets, receipts, throttling).
-    await admin.from('notifications').insert(
-      logRows.map(r => ({
-        user_id: r.user_id,
-        type: NOTIF_TYPE[r.type] ?? 'info',
-        title: r.title,
-        message: r.body,
-        metadata: { pub_id: r.pub_id, kind: 'push', push_type: r.type },
-      })),
-    );
+      const res = await fetch(EXPO_PUSH_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(batchMessages),
+      });
+      const tickets = await res.json();
+      if (!res.ok) {
+        console.error('Expo push error:', tickets);
+        continue;
+      }
 
-    return json({ sent: messages.length, tickets });
+      const ticketList = tickets?.data ?? [];
+      allTickets.push(...ticketList);
+      batchLogRows.forEach((row, i) => {
+        const ticket = ticketList[i];
+        row.expo_ticket_id = ticket?.id ?? null;
+        if (ticket?.status === 'error' && ticket?.details?.error === 'DeviceNotRegistered') {
+          deadTokens.add(row.expo_push_token);
+        }
+      });
+      sentLogRows.push(...batchLogRows);
+    }
+
+    if (deadTokens.size) {
+      await admin.from('push_tokens').delete().in('expo_push_token', [...deadTokens]);
+    }
+
+    if (sentLogRows.length) {
+      await admin.from('push_log').insert(sentLogRows);
+
+      // Mirror into `notifications` — one entry per user/message in the shared
+      // in-app feed (not one per device token).
+      const seenNotifs = new Set<string>();
+      const notifRows: any[] = [];
+      for (const r of sentLogRows) {
+        const key = `${r.user_id}:${r.type}:${r.pub_id ?? ''}:${r.title}:${r.body}`;
+        if (seenNotifs.has(key)) continue;
+        seenNotifs.add(key);
+        notifRows.push({
+          user_id: r.user_id,
+          type: NOTIF_TYPE[r.type] ?? 'info',
+          title: r.title,
+          message: r.body,
+          metadata: { pub_id: r.pub_id, kind: 'push', push_type: r.type },
+        });
+      }
+      if (notifRows.length) {
+        await admin.from('notifications').insert(notifRows);
+      }
+    }
+
+    return json({ sent: sentLogRows.length, tickets: { data: allTickets } });
   } catch (error) {
     console.error('send-push error:', error);
     return json({ error: error.message }, 400);
