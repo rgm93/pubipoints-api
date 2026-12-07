@@ -121,6 +121,61 @@ export interface VerifyRecaptchaResponse {
     score?: number;
     error?: string;
 }
+export type PubEventType = 'concert' | 'talk' | 'karaoke' | 'party' | 'promotion' | 'other';
+export interface PubEvent {
+    id: string;
+    pubId: string;
+    title: string;
+    description: string | null;
+    eventType: PubEventType;
+    url: string | null;
+    imageUrl: string | null;
+    startsAt: string;
+    endsAt: string | null;
+    isActive: boolean;
+    createdAt: string;
+    updatedAt: string;
+}
+export interface EnterRaffleRequest {
+    raffleId: string;
+}
+export interface EnterRaffleResponse {
+    success: boolean;
+    entryId: string;
+    raffleId: string;
+    pointsSpent: number;
+    remainingPoints: number;
+}
+export interface ListPubEventsRequest {
+    pubId: string;
+    from?: string;
+    to?: string;
+    includeInactive?: boolean;
+}
+export interface ListPubEventsResponse {
+    events: PubEvent[];
+}
+export interface UpsertPubEventRequest {
+    id?: string;
+    pubId?: string;
+    title?: string;
+    description?: string | null;
+    eventType?: PubEventType;
+    url?: string | null;
+    imageUrl?: string | null;
+    startsAt?: string;
+    endsAt?: string | null;
+    isActive?: boolean;
+}
+export interface UpsertPubEventResponse {
+    event: PubEvent;
+}
+export interface DeletePubEventRequest {
+    eventId: string;
+}
+export interface DeletePubEventResponse {
+    success: boolean;
+}
 export interface PubiPointsClient {
     validateBrewpay(req: ValidateTransactionRequest): Promise<ValidateTransactionResponse>;
     validateNfcTransaction(req: ValidateNfcTransactionRequest): Promise<ValidateTransactionResponse>;
@@ -131,5 +186,9 @@ export interface PubiPointsClient {
     revokeBrewpay(req: RevokeTransactionRequest): Promise<RevokeTransactionResponse>;
     deleteAccount(): Promise<DeleteAccountResponse>;
     verifyRecaptcha(req: VerifyRecaptchaRequest): Promise<VerifyRecaptchaResponse>;
+    enterRaffle(req: EnterRaffleRequest): Promise<EnterRaffleResponse>;
+    listPubEvents(req: ListPubEventsRequest): Promise<ListPubEventsResponse>;
+    upsertPubEvent(req: UpsertPubEventRequest): Promise<UpsertPubEventResponse>;
+    deletePubEvent(req: DeletePubEventRequest): Promise<DeletePubEventResponse>;
 }
 export declare function createPubiPointsClient(options?: PubiPointsClientOptions): PubiPointsClient;

@@ -23,3 +23,21 @@ verify_jwt = false
 
 [functions.validate-nfc-transaction]
 verify_jwt = false
+
+# Sorteos y eventos de pub. list-pub-events admite anon o JWT para que RLS
+# decida visibilidad; el resto exige sesión de usuario salvo send-push, que es
+# interno y se autentica con x-pubify-secret.
+[functions.enter-raffle]
+verify_jwt = true
+
+[functions.list-pub-events]
+verify_jwt = false
+
+[functions.upsert-pub-event]
+verify_jwt = true
+
+[functions.delete-pub-event]
+verify_jwt = true
+
+[functions.send-push]
+verify_jwt = false

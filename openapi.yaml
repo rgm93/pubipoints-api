@@ -350,11 +350,162 @@ paths:
         '400':
           description: Token requerido
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /v1/enter-raffle:
+    post:
+      tags: [Fidelización]
+      summary: Participar en un sorteo con puntos
+      description: |
+        Llama al RPC transaccional `public.enter_raffle` con el JWT del usuario.
+        El RPC valida sesión, estado y fechas del sorteo, participación previa y
+        saldo; inserta `raffle_entries` y descuenta `user_pub_points` en la misma
+        transacción.
+      operationId: enterRaffle
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [raffle_id]
+              properties:
+                raffle_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Participación registrada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnterRaffleResponse' }
+        '400':
+          description: "`insufficient_points` o `raffle_not_active` (inactivo, no empezado o terminado)"
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401':
+          description: Sesión requerida (`unauthenticated`/`not_authenticated`)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: Sorteo no encontrado (`raffle_not_found`)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: El usuario ya participa (`already_entered`)
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '500': { $ref: '#/components/responses/Error' }
+  /v1/list-pub-events:
+    post:
+      tags: [Fidelización]
+      summary: Listar eventos de un negocio
+      description: |
+        Lee `public.pub_events` usando el JWT del usuario si viene en
+        `Authorization`, o el rol anónimo si no viene. Por tanto la visibilidad
+        la aplica RLS: público solo eventos activos; owners del negocio y SUPER
+        pueden incluir inactivos con `include_inactive`.
+      operationId: listPubEvents
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pub_id]
+              properties:
+                pub_id: { type: string, format: uuid, description: ID del negocio }
+                from: { type: string, format: date-time, description: Filtra `starts_at >= from` }
+                to: { type: string, format: date-time, description: Filtra `starts_at <= to` }
+                include_inactive: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Eventos ordenados por `starts_at` ascendente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items: { $ref: '#/components/schemas/PubEvent' }
+        '400':
+          description: Falta `pub_id`
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '500': { $ref: '#/components/responses/Error' }
+  /v1/upsert-pub-event:
+    post:
+      tags: [Fidelización]
+      summary: Crear o editar un evento de negocio
+      description: |
+        Inserta un evento cuando no viene `id`; actualiza el evento indicado
+        cuando viene. Usa el JWT del usuario y RLS: solo owner del negocio o
+        SUPER pueden crear/editar. `ends_at` debe ser posterior o igual a
+        `starts_at` y `event_type` pertenece al conjunto cerrado del contrato.
+      operationId: upsertPubEvent
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PubEventInput' }
+      responses:
+        '200':
+          description: Evento creado o actualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  event: { $ref: '#/components/schemas/PubEvent' }
+        '400':
+          description: Datos incompletos, tipo inválido o constraint violada
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401':
+          description: Sesión requerida
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '403':
+          description: Sin permisos de owner/SUPER por RLS
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: Evento no encontrado o no visible por RLS
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '500': { $ref: '#/components/responses/Error' }
+  /v1/delete-pub-event:
+    post:
+      tags: [Fidelización]
+      summary: Eliminar un evento de negocio
+      description: Usa el JWT del usuario y RLS; solo owner del negocio o SUPER pueden eliminar.
+      operationId: deletePubEvent
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event_id]
+              properties:
+                event_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Evento eliminado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { success: { type: boolean } }
+        '400':
+          description: Falta `event_id`
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401':
+          description: Sesión requerida
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '403':
+          description: Sin permisos de owner/SUPER por RLS
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '404':
+          description: Evento no encontrado o no visible por RLS
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '500': { $ref: '#/components/responses/Error' }
   /v1/update-wallet-pass:
     post:
       tags: [Interno, Wallet]
       summary: Regenerar el pass tras un cambio de saldo
-      description: Invocada por el trigger de `user_pub_points` en cada cambio de saldo. Regenera el `.pkpass` y pide al servicio de wallet que envíe una actualización push. No requiere JWT (`verify_jwt = false`).
+      description: Invocada por el trigger de `user_pub_points` en cada cambio de saldo. Regenera el `.pkpass`, pide al servicio de wallet que envíe una actualización push de Apple y llama a `/update-google-pass` para Google Wallet; Google es opcional y no interrumpe el flujo si no está configurado. No requiere JWT (`verify_jwt = false`).
       operationId: updateWalletPass
       requestBody:
         content:
@@ -367,6 +518,50 @@ paths:
                 points: { type: number }
       responses:
         '200': { description: Procesado }
+  /v1/send-push:
+    post:
+      tags: [Interno]
+      summary: Procesar un evento de push interno
+      description: |
+        Endpoint interno invocado por triggers/cron mediante `x-pubify-secret`.
+        Para `event_created` selecciona usuarios engaged del negocio (favoritos,
+        con puntos o con visitas recientes) como en `promotion_created`, con
+        deduplicación por `event_id` antes de enviar.
+      operationId: sendPush
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type:
+                  type: string
+                  example: event_created
+                record:
+                  type: object
+                  additionalProperties: true
+                  example:
+                    pub_id: uuid-del-negocio
+                    event_id: uuid-del-evento
+                    title: Concierto en directo
+                    starts_at: '2026-12-20T21:00:00+01:00'
+      responses:
+        '200':
+          description: Evento procesado
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                properties:
+                  sent: { type: integer }
+                  skipped: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401':
+          description: Secreto interno incorrecto
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
   /v1/custom-email:
     post:
       tags: [Interno]
@@ -396,6 +591,62 @@ components:
       type: object
       properties:
         error: { type: string }
+    PubEvent:
+      type: object
+      required:
+        - id
+        - pub_id
+        - title
+        - event_type
+        - starts_at
+        - is_active
+        - created_at
+        - updated_at
+      properties:
+        id: { type: string, format: uuid }
+        pub_id: { type: string, format: uuid, description: ID del negocio }
+        title: { type: string }
+        description: { type: string, nullable: true }
+        event_type:
+          type: string
+          enum: [concert, talk, karaoke, party, promotion, other]
+          default: other
+        url: { type: string, nullable: true }
+        image_url: { type: string, nullable: true }
+        starts_at: { type: string, format: date-time }
+        ends_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Debe ser mayor o igual que `starts_at`
+        is_active: { type: boolean, default: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    PubEventInput:
+      type: object
+      description: Creación si no viene `id`; edición parcial si viene.
+      properties:
+        id: { type: string, format: uuid, description: Solo para editar }
+        pub_id: { type: string, format: uuid, description: Requerido al crear }
+        title: { type: string, description: Requerido al crear }
+        description: { type: string, nullable: true }
+        event_type:
+          type: string
+          enum: [concert, talk, karaoke, party, promotion, other]
+        url: { type: string, nullable: true }
+        image_url: { type: string, nullable: true }
+        starts_at: { type: string, format: date-time, description: Requerido al crear }
+        ends_at: { type: string, format: date-time, nullable: true }
+        is_active: { type: boolean }
+    EnterRaffleResponse:
+      type: object
+      required: [success, entry_id, raffle_id, points_spent, remaining_points]
+      properties:
+        success: { type: boolean }
+        entry_id: { type: string, format: uuid }
+        raffle_id: { type: string, format: uuid }
+        points_spent: { type: integer }
+        remaining_points: { type: integer }
     ValidateTransactionResponse:
       type: object
       properties:

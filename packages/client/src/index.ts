@@ -147,6 +147,71 @@ export interface VerifyRecaptchaResponse {
   error?: string;
 }
 
+export type PubEventType = 'concert' | 'talk' | 'karaoke' | 'party' | 'promotion' | 'other';
+
+export interface PubEvent {
+  id: string;
+  pubId: string;
+  title: string;
+  description: string | null;
+  eventType: PubEventType;
+  url: string | null;
+  imageUrl: string | null;
+  startsAt: string;
+  endsAt: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EnterRaffleRequest {
+  raffleId: string;
+}
+
+export interface EnterRaffleResponse {
+  success: boolean;
+  entryId: string;
+  raffleId: string;
+  pointsSpent: number;
+  remainingPoints: number;
+}
+
+export interface ListPubEventsRequest {
+  pubId: string;
+  from?: string;
+  to?: string;
+  includeInactive?: boolean;
+}
+
+export interface ListPubEventsResponse {
+  events: PubEvent[];
+}
+
+export interface UpsertPubEventRequest {
+  id?: string;
+  pubId?: string;
+  title?: string;
+  description?: string | null;
+  eventType?: PubEventType;
+  url?: string | null;
+  imageUrl?: string | null;
+  startsAt?: string;
+  endsAt?: string | null;
+  isActive?: boolean;
+}
+
+export interface UpsertPubEventResponse {
+  event: PubEvent;
+}
+
+export interface DeletePubEventRequest {
+  eventId: string;
+}
+
+export interface DeletePubEventResponse {
+  success: boolean;
+}
+
 // ---------- Cliente ----------
 
 const DEFAULT_BASE_URL = 'https://flyqqxrkgebekbcrloxy.supabase.co/functions/v1';
@@ -161,6 +226,43 @@ export interface PubiPointsClient {
   revokeBrewpay(req: RevokeTransactionRequest): Promise<RevokeTransactionResponse>;
   deleteAccount(): Promise<DeleteAccountResponse>;
   verifyRecaptcha(req: VerifyRecaptchaRequest): Promise<VerifyRecaptchaResponse>;
+  enterRaffle(req: EnterRaffleRequest): Promise<EnterRaffleResponse>;
+  listPubEvents(req: ListPubEventsRequest): Promise<ListPubEventsResponse>;
+  upsertPubEvent(req: UpsertPubEventRequest): Promise<UpsertPubEventResponse>;
+  deletePubEvent(req: DeletePubEventRequest): Promise<DeletePubEventResponse>;
+}
+
+function mapPubEvent(input: unknown): PubEvent {
+  const row = input as Record<string, any>;
+  return {
+    id: row.id,
+    pubId: row.pub_id,
+    title: row.title,
+    description: row.description ?? null,
+    eventType: row.event_type,
+    url: row.url ?? null,
+    imageUrl: row.image_url ?? null,
+    startsAt: row.starts_at,
+    endsAt: row.ends_at ?? null,
+    isActive: row.is_active,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function pubEventPayload(req: UpsertPubEventRequest): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
+  if (req.id !== undefined) payload.id = req.id;
+  if (req.pubId !== undefined) payload.pub_id = req.pubId;
+  if (req.title !== undefined) payload.title = req.title;
+  if (req.description !== undefined) payload.description = req.description;
+  if (req.eventType !== undefined) payload.event_type = req.eventType;
+  if (req.url !== undefined) payload.url = req.url;
+  if (req.imageUrl !== undefined) payload.image_url = req.imageUrl;
+  if (req.startsAt !== undefined) payload.starts_at = req.startsAt;
+  if (req.endsAt !== undefined) payload.ends_at = req.endsAt;
+  if (req.isActive !== undefined) payload.is_active = req.isActive;
+  return payload;
 }
 
 export function createPubiPointsClient(options: PubiPointsClientOptions = {}): PubiPointsClient {
@@ -244,5 +346,36 @@ export function createPubiPointsClient(options: PubiPointsClientOptions = {}): P
     deleteAccount: () => call<DeleteAccountResponse>('delete-account'),
     verifyRecaptcha: req =>
       call<VerifyRecaptchaResponse>('verify-recaptcha-v3', { token: req.token }, false),
+    enterRaffle: async req => {
+      const data = await call<Record<string, any>>('enter-raffle', {
+        raffle_id: req.raffleId,
+      });
+      return {
+        success: data.success,
+        entryId: data.entry_id,
+        raffleId: data.raffle_id,
+        pointsSpent: data.points_spent,
+        remainingPoints: data.remaining_points,
+      };
+    },
+    listPubEvents: async req => {
+      const data = await call<{ events?: unknown[] }>(
+        'list-pub-events',
+        {
+          pub_id: req.pubId,
+          from: req.from,
+          to: req.to,
+          include_inactive: req.includeInactive ?? false,
+        },
+        false,
+      );
+      return { events: (data.events ?? []).map(mapPubEvent) };
+    },
+    upsertPubEvent: async req => {
+      const data = await call<{ event: unknown }>('upsert-pub-event', pubEventPayload(req));
+      return { event: mapPubEvent(data.event) };
+    },
+    deletePubEvent: req =>
+      call<DeletePubEventResponse>('delete-pub-event', { event_id: req.eventId }),
   };
 }

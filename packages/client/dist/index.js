@@ -13,6 +13,47 @@ export class PubiPointsError extends Error {
 }
 // ---------- Cliente ----------
 const DEFAULT_BASE_URL = 'https://flyqqxrkgebekbcrloxy.supabase.co/functions/v1';
+function mapPubEvent(input) {
+    const row = input;
+    return {
+        id: row.id,
+        pubId: row.pub_id,
+        title: row.title,
+        description: row.description ?? null,
+        eventType: row.event_type,
+        url: row.url ?? null,
+        imageUrl: row.image_url ?? null,
+        startsAt: row.starts_at,
+        endsAt: row.ends_at ?? null,
+        isActive: row.is_active,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+    };
+}
+function pubEventPayload(req) {
+    const payload = {};
+    if (req.id !== undefined)
+        payload.id = req.id;
+    if (req.pubId !== undefined)
+        payload.pub_id = req.pubId;
+    if (req.title !== undefined)
+        payload.title = req.title;
+    if (req.description !== undefined)
+        payload.description = req.description;
+    if (req.eventType !== undefined)
+        payload.event_type = req.eventType;
+    if (req.url !== undefined)
+        payload.url = req.url;
+    if (req.imageUrl !== undefined)
+        payload.image_url = req.imageUrl;
+    if (req.startsAt !== undefined)
+        payload.starts_at = req.startsAt;
+    if (req.endsAt !== undefined)
+        payload.ends_at = req.endsAt;
+    if (req.isActive !== undefined)
+        payload.is_active = req.isActive;
+    return payload;
+}
 export function createPubiPointsClient(options = {}) {
     const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, '');
     async function call(path, body, requireAuth = true) {
@@ -83,5 +124,31 @@ export function createPubiPointsClient(options = {}) {
         }),
         deleteAccount: () => call('delete-account'),
         verifyRecaptcha: req => call('verify-recaptcha-v3', { token: req.token }, false),
+        enterRaffle: async (req) => {
+            const data = await call('enter-raffle', {
+                raffle_id: req.raffleId,
+            });
+            return {
+                success: data.success,
+                entryId: data.entry_id,
+                raffleId: data.raffle_id,
+                pointsSpent: data.points_spent,
+                remainingPoints: data.remaining_points,
+            };
+        },
+        listPubEvents: async (req) => {
+            const data = await call('list-pub-events', {
+                pub_id: req.pubId,
+                from: req.from,
+                to: req.to,
+                include_inactive: req.includeInactive ?? false,
+            }, false);
+            return { events: (data.events ?? []).map(mapPubEvent) };
+        },
+        upsertPubEvent: async (req) => {
+            const data = await call('upsert-pub-event', pubEventPayload(req));
+            return { event: mapPubEvent(data.event) };
+        },
+        deletePubEvent: req => call('delete-pub-event', { event_id: req.eventId }),
     };
 }

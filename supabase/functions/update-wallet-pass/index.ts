@@ -37,6 +37,28 @@ async function computePassAuthToken(secret: string, serial: string) {
     .slice(0, 32);
 }
 
+async function updateGoogleWalletPass(
+  svcUrl: string,
+  svcToken: string,
+  userId: string,
+  pubId: string,
+) {
+  try {
+    const res = await fetch(svcUrl + '/update-google-pass', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + svcToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: userId, pub_id: pubId }),
+    });
+    if (!res.ok) {
+      console.warn('[wallet] update-google-pass failed:', res.status);
+    }
+  } catch (error) {
+    // Google Wallet es opcional: un pass no añadido o una configuración
+    // incompleta del servicio no debe impedir la actualización Apple.
+    console.warn('[wallet] update-google-pass unreachable:', error);
+  }
+}
+
 // Regenerate the .pkpass with the new balance, store it, and ask the wallet
 // service to push an update so installed passes refresh without re-adding.
 // Called by the user_pub_points trigger on every balance change.
@@ -51,6 +73,11 @@ async function updateWalletPass(supabase: any, userId: string, pubId: string, po
     console.warn('[wallet] service not configured, skipping');
     return;
   }
+
+  // Google Wallet se actualiza leyendo el saldo actual en el servicio. Si el
+  // usuario aún no ha añadido el pass o Google no está configurado, el servicio
+  // lo resuelve sin error y esta llamada nunca interrumpe el flujo Apple.
+  await updateGoogleWalletPass(svcUrl, svcToken, userId, pubId);
 
   const { data: pub } = await supabase.from('pubs').select('*').eq('id', pubId).single();
   if (!pub) {
