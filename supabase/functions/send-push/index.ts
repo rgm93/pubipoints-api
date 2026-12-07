@@ -167,12 +167,19 @@ serve(async req => {
       const batchMessages = messages.slice(offset, offset + EXPO_BATCH_SIZE);
       const batchLogRows = logRows.slice(offset, offset + EXPO_BATCH_SIZE);
 
-      const res = await fetch(EXPO_PUSH_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(batchMessages),
-      });
-      const tickets = await res.json();
+      let res: Response;
+      let tickets: any;
+      try {
+        res = await fetch(EXPO_PUSH_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(batchMessages),
+        });
+        tickets = await res.json();
+      } catch (batchErr) {
+        console.error('Expo push batch error:', batchErr);
+        continue;
+      }
       if (!res.ok) {
         console.error('Expo push error:', tickets);
         continue;
