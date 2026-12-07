@@ -375,7 +375,6 @@ async function channelRewardAvailableInApp(admin: any) {
   const pubNameById = new Map((pubs ?? []).map((p: any) => [p.id, p.name]));
   const productsByPub = await productsForPubs(admin, pubIds);
 
-  const period = Math.floor(Date.now() / (14 * 86400e3));
   const rows: any[] = [];
   for (const b of balances) {
     if (!pubNameById.has(b.pub_id)) continue;
@@ -390,20 +389,21 @@ async function channelRewardAvailableInApp(admin: any) {
       metadata: {
         pub_id: b.pub_id,
         kind: 'reward_available',
-        dedupe: `reward:${b.pub_id}:${period}`,
       },
     });
   }
   if (!rows.length) return;
 
   const userIds = [...new Set(rows.map(r => r.user_id))];
+  const twoWeeksAgo = new Date(Date.now() - 14 * 86400e3).toISOString();
   const { data: existing } = await admin
     .from('notifications')
     .select('user_id, metadata')
     .in('user_id', userIds)
-    .eq('metadata->>kind', 'reward_available');
-  const seen = new Set((existing ?? []).map((r: any) => `${r.user_id}:${r.metadata?.dedupe}`));
-  const fresh = rows.filter(r => !seen.has(`${r.user_id}:${r.metadata.dedupe}`));
+    .eq('metadata->>kind', 'reward_available')
+    .gt('created_at', twoWeeksAgo);
+  const seen = new Set((existing ?? []).map((r: any) => `${r.user_id}:${r.metadata?.pub_id}`));
+  const fresh = rows.filter(r => !seen.has(`${r.user_id}:${r.metadata.pub_id}`));
   if (fresh.length) await admin.from('notifications').insert(fresh);
 }
 
