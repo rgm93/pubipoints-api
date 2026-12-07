@@ -358,7 +358,7 @@ async function channelBirthday(admin: any, m: { dayStamp: string }): Promise<Tar
   const [mm, dd] = m.dayStamp.slice(5).split('-');
   const { data: profs } = await admin
     .from('profiles')
-    .select('id, display_name, role')
+    .select('id, display_name, role, birth_date')
     .not('birth_date', 'is', null);
   const todays = (profs ?? []).filter((p: any) => {
     if ((p.role ?? 'user') !== 'user') return false;
