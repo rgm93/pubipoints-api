@@ -233,22 +233,32 @@ async function applyFrequencyCap(admin: any, targets: Target[]): Promise<Target[
   const weekAgo = new Date(Date.now() - 7 * 86400e3).toISOString();
   const { data } = await admin
     .from('push_log')
-    .select('user_id, sent_at')
+    .select('user_id, sent_at, type, title, body')
     .in('user_id', ids)
     .in('type', [...MARKETING_TYPES])
     .gt('sent_at', weekAgo);
+  // Count distinct pushes per user (not one per device token).
   const timesByUser = new Map<string, number[]>();
+  const seenSend = new Set<string>();
   for (const row of data ?? []) {
+    const sendKey = `${row.user_id}:${row.sent_at}:${row.type}:${row.title}:${row.body}`;
+    if (seenSend.has(sendKey)) continue;
+    seenSend.add(sendKey);
     const list = timesByUser.get(row.user_id) ?? [];
     list.push(new Date(row.sent_at).getTime());
     timesByUser.set(row.user_id, list);
   }
   const now = Date.now();
-  return targets.filter(t => {
+  const accepted: Target[] = [];
+  for (const t of targets) {
     const times = timesByUser.get(t.user_id) ?? [];
-    const sentToday = times.some(ts => now - ts < 24 * 3600e3);
-    return !sentToday && times.length < MAX_MARKETING_PER_WEEK;
-  });
+    const sentToday = times.filter(ts => now - ts < 24 * 3600e3).length;
+    if (sentToday >= MAX_MARKETING_PER_DAY || times.length >= MAX_MARKETING_PER_WEEK) continue;
+    times.push(now);
+    timesByUser.set(t.user_id, times);
+    accepted.push(t);
+  }
+  return accepted;
 }
 
 // Never send the same dedupeKey twice to the same user (checked on push_log).
