@@ -59,10 +59,29 @@ async function updateGoogleWalletPass(
   }
 }
 
+async function getCurrentPoints(supabase: any, userId: string, pubId: string, fallback: number) {
+  const { data, error } = await supabase
+    .from('user_pub_points')
+    .select('points')
+    .eq('user_id', userId)
+    .eq('pub_id', pubId)
+    .maybeSingle();
+  if (error) {
+    console.warn('[wallet] current points lookup failed:', error.message);
+    return fallback;
+  }
+  return data?.points ?? fallback;
+}
+
 // Regenerate the .pkpass with the new balance, store it, and ask the wallet
 // service to push an update so installed passes refresh without re-adding.
 // Called by the user_pub_points trigger on every balance change.
-async function updateWalletPass(supabase: any, userId: string, pubId: string, points: number) {
+async function updateWalletPass(
+  supabase: any,
+  userId: string,
+  pubId: string,
+  fallbackPoints: number,
+) {
   const svcUrl = (Deno.env.get('WALLET_PASS_SERVICE_URL') ?? '').replace(/\/$/, '');
   const svcToken = Deno.env.get('WALLET_PASS_SERVICE_TOKEN') ?? '';
   const wsSvcUrl = Deno.env.get('WALLET_WEB_SERVICE_URL') ?? '';
@@ -93,6 +112,10 @@ async function updateWalletPass(supabase: any, userId: string, pubId: string, po
   const serial = await computeSerialNumber(userId, pubId);
   const authToken =
     wsSvcUrl && authSecret ? await computePassAuthToken(authSecret, serial) : undefined;
+  // El payload del trigger puede quedar obsoleto si dos cambios de puntos se
+  // solapan. Releer el saldo justo antes de generar reduce regeneraciones
+  // stale; la ordenación estricta requeriría un versionado/cola aparte.
+  const currentPoints = await getCurrentPoints(supabase, userId, pubId, fallbackPoints);
 
   const passRes = await fetch(svcUrl + '/generate-pass', {
     method: 'POST',
@@ -100,7 +123,7 @@ async function updateWalletPass(supabase: any, userId: string, pubId: string, po
     body: JSON.stringify({
       user: { id: userId, email: profile?.email ?? '' },
       pub: { ...pub, logo_url: pub.logo_url || null },
-      points,
+      points: currentPoints,
       deepLink: 'pubify://pub/' + pubId,
       webUrl: appUrl + '/pub/' + pubId,
       ...(wsSvcUrl ? { webServiceURL: wsSvcUrl } : {}),
@@ -134,7 +157,7 @@ async function updateWalletPass(supabase: any, userId: string, pubId: string, po
     });
     if (!pushRes.ok) console.warn('[wallet] push-update failed:', pushRes.status);
   }
-  console.log('[wallet] Pass updated for', userId, 'points:', points);
+  console.log('[wallet] Pass updated for', userId, 'points:', currentPoints);
 }
 
 serve(async req => {
