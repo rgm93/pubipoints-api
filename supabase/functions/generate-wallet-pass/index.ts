@@ -30,6 +30,28 @@ async function hmac(secret: string, data: string) {
     .join('')
     .slice(0, 32);
 }
+
+// El nivel del pass representa los puntos ganados históricamente, no el saldo
+// disponible; por eso no debe bajar al canjear puntos.
+async function getLevelPoints(sb: any, userId: string, pubId: string, fallback: number) {
+  const { data, error } = await sb
+    .from('brewpay_transactions')
+    .select('points_earned, status')
+    .eq('user_id', userId)
+    .eq('pub_id', pubId)
+    .gt('points_earned', 0)
+    .not('status', 'eq', 'revoked');
+  if (error) {
+    console.warn('[wallet] level points lookup failed:', error.message);
+    return fallback;
+  }
+  return (
+    data?.reduce(
+      (sum: number, transaction: any) => sum + Number(transaction.points_earned || 0),
+      0,
+    ) || 0
+  );
+}
 serve(async req => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
   try {
@@ -62,6 +84,7 @@ serve(async req => {
       .eq('pub_id', pub_id)
       .maybeSingle();
     const points = pts?.points ?? 0;
+    const levelPoints = await getLevelPoints(sb, user.id, pub_id, points);
     const storagePath = `${user.id}/${pub_id}.pkpass`;
     if (platform === 'google') {
       const r = await fetch(svcUrl + '/generate-google-pass', {
@@ -71,6 +94,7 @@ serve(async req => {
           user: { id: user.id, email: profile?.email ?? '' },
           pub,
           points,
+          level_points: levelPoints,
           deepLink: 'pubify://pub/' + pub_id,
           webUrl: appUrl + '/pub/' + pub_id,
         }),
@@ -106,6 +130,7 @@ serve(async req => {
           user: { id: user.id, email: profile?.email ?? '' },
           pub,
           points,
+          level_points: levelPoints,
           deepLink: 'pubify://pub/' + pub_id,
           webUrl: appUrl + '/pub/' + pub_id,
           ...(wsSvcUrl ? { webServiceURL: wsSvcUrl } : {}),

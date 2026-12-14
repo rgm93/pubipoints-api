@@ -73,6 +73,28 @@ async function getCurrentPoints(supabase: any, userId: string, pubId: string, fa
   return data?.points ?? fallback;
 }
 
+// El nivel del pass representa los puntos ganados históricamente, no el saldo
+// disponible; por eso no debe bajar al canjear puntos.
+async function getLevelPoints(supabase: any, userId: string, pubId: string, fallback: number) {
+  const { data, error } = await supabase
+    .from('brewpay_transactions')
+    .select('points_earned, status')
+    .eq('user_id', userId)
+    .eq('pub_id', pubId)
+    .gt('points_earned', 0)
+    .not('status', 'eq', 'revoked');
+  if (error) {
+    console.warn('[wallet] level points lookup failed:', error.message);
+    return fallback;
+  }
+  return (
+    data?.reduce(
+      (sum: number, transaction: any) => sum + Number(transaction.points_earned || 0),
+      0,
+    ) || 0
+  );
+}
+
 // Regenerate the .pkpass with the new balance, store it, and ask the wallet
 // service to push an update so installed passes refresh without re-adding.
 // Called by the user_pub_points trigger on every balance change.
@@ -116,6 +138,7 @@ async function updateWalletPass(
   // solapan. Releer el saldo justo antes de generar reduce regeneraciones
   // stale; la ordenación estricta requeriría un versionado/cola aparte.
   const currentPoints = await getCurrentPoints(supabase, userId, pubId, fallbackPoints);
+  const levelPoints = await getLevelPoints(supabase, userId, pubId, currentPoints);
 
   const passRes = await fetch(svcUrl + '/generate-pass', {
     method: 'POST',
@@ -124,6 +147,7 @@ async function updateWalletPass(
       user: { id: userId, email: profile?.email ?? '' },
       pub: { ...pub, logo_url: pub.logo_url || null },
       points: currentPoints,
+      level_points: levelPoints,
       deepLink: 'pubify://pub/' + pubId,
       webUrl: appUrl + '/pub/' + pubId,
       ...(wsSvcUrl ? { webServiceURL: wsSvcUrl } : {}),
