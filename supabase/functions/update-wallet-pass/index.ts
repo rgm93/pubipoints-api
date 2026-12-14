@@ -82,7 +82,7 @@ async function getLevelPoints(supabase: any, userId: string, pubId: string, fall
     .eq('user_id', userId)
     .eq('pub_id', pubId)
     .gt('points_earned', 0)
-    .not('status', 'eq', 'revoked');
+    .eq('status', 'validated');
   if (error) {
     console.warn('[wallet] level points lookup failed:', error.message);
     return fallback;
