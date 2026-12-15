@@ -150,5 +150,10 @@ export function createPubiPointsClient(options = {}) {
             return { event: mapPubEvent(data.event) };
         },
         deletePubEvent: req => call('delete-pub-event', { event_id: req.eventId }),
+        drawRaffleWinners: req => call('raffle-management', {
+            action: 'draw_winners',
+            raffleId: req.raffleId,
+            pubId: req.pubId,
+        }),
     };
 }

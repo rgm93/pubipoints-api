@@ -1,6 +1,6 @@
 {
   "name": "pubipoints",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Cliente TypeScript de PubiPoints, la API compartida de pagos y fidelización de Pubify",
   "type": "module",
   "main": "packages/client/dist/index.js",

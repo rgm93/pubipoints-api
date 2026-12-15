@@ -501,6 +501,56 @@ paths:
           description: Evento no encontrado o no visible por RLS
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
         '500': { $ref: '#/components/responses/Error' }
+  /v1/raffle-management:
+    post:
+      tags: [Fidelización]
+      summary: Sorteo manual de ganadores (owner)
+      description: |
+        Acción `draw_winners`: selecciona aleatoriamente los ganadores de un
+        sorteo ya terminado, inserta `raffle_winners` y marca el sorteo como
+        `ended`/`winners_selected`. Usa el JWT del usuario y RLS; pensada para
+        owners del negocio desde el panel admin. Migrada desde
+        brew-pay-web-admin-app/supabase/functions.
+      operationId: drawRaffleWinners
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, raffleId, pubId]
+              properties:
+                action: { type: string, enum: [draw_winners] }
+                raffleId: { type: string, format: uuid }
+                pubId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Ganadores seleccionados
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  winners:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        display_name: { type: string }
+                        email: { type: string }
+                  message: { type: string }
+        '400':
+          description: Acción inválida
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '401':
+          description: Sesión requerida
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '500':
+          description: Sorteo no encontrado, no terminado, sin participaciones o ganadores ya seleccionados
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
   /v1/update-wallet-pass:
     post:
       tags: [Interno, Wallet]

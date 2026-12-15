@@ -212,6 +212,25 @@ export interface DeletePubEventResponse {
   success: boolean;
 }
 
+// ---------- Gestión de sorteos (owners) ----------
+
+export interface DrawRaffleWinnersRequest {
+  raffleId: string;
+  pubId: string;
+}
+
+export interface RaffleWinnerProfile {
+  id: string;
+  display_name: string;
+  email: string;
+}
+
+export interface DrawRaffleWinnersResponse {
+  success: boolean;
+  winners: RaffleWinnerProfile[];
+  message?: string;
+}
+
 // ---------- Cliente ----------
 
 const DEFAULT_BASE_URL = 'https://flyqqxrkgebekbcrloxy.supabase.co/functions/v1';
@@ -230,6 +249,7 @@ export interface PubiPointsClient {
   listPubEvents(req: ListPubEventsRequest): Promise<ListPubEventsResponse>;
   upsertPubEvent(req: UpsertPubEventRequest): Promise<UpsertPubEventResponse>;
   deletePubEvent(req: DeletePubEventRequest): Promise<DeletePubEventResponse>;
+  drawRaffleWinners(req: DrawRaffleWinnersRequest): Promise<DrawRaffleWinnersResponse>;
 }
 
 function mapPubEvent(input: unknown): PubEvent {
@@ -377,5 +397,11 @@ export function createPubiPointsClient(options: PubiPointsClientOptions = {}): P
     },
     deletePubEvent: req =>
       call<DeletePubEventResponse>('delete-pub-event', { event_id: req.eventId }),
+    drawRaffleWinners: req =>
+      call<DrawRaffleWinnersResponse>('raffle-management', {
+        action: 'draw_winners',
+        raffleId: req.raffleId,
+        pubId: req.pubId,
+      }),
   };
 }

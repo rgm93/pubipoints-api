@@ -176,6 +176,20 @@ export interface DeletePubEventRequest {
 export interface DeletePubEventResponse {
     success: boolean;
 }
+export interface DrawRaffleWinnersRequest {
+    raffleId: string;
+    pubId: string;
+}
+export interface RaffleWinnerProfile {
+    id: string;
+    display_name: string;
+    email: string;
+}
+export interface DrawRaffleWinnersResponse {
+    success: boolean;
+    winners: RaffleWinnerProfile[];
+    message?: string;
+}
 export interface PubiPointsClient {
     validateBrewpay(req: ValidateTransactionRequest): Promise<ValidateTransactionResponse>;
     validateNfcTransaction(req: ValidateNfcTransactionRequest): Promise<ValidateTransactionResponse>;
@@ -190,5 +204,6 @@ export interface PubiPointsClient {
     listPubEvents(req: ListPubEventsRequest): Promise<ListPubEventsResponse>;
     upsertPubEvent(req: UpsertPubEventRequest): Promise<UpsertPubEventResponse>;
     deletePubEvent(req: DeletePubEventRequest): Promise<DeletePubEventResponse>;
+    drawRaffleWinners(req: DrawRaffleWinnersRequest): Promise<DrawRaffleWinnersResponse>;
 }
 export declare function createPubiPointsClient(options?: PubiPointsClientOptions): PubiPointsClient;

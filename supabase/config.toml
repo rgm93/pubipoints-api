@@ -41,3 +41,8 @@ verify_jwt = true
 
 [functions.send-push]
 verify_jwt = false
+
+# Sorteos manuales del owner (sorpasso de ganadores desde el panel admin).
+# Migrada desde brew-pay-web-admin-app/supabase/functions.
+[functions.raffle-management]
+verify_jwt = true
