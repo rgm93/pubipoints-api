@@ -551,6 +551,28 @@ paths:
         '500':
           description: Sorteo no encontrado, no terminado, sin participaciones o ganadores ya seleccionados
           content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /v1/notify-wallet-update:
+    post:
+      tags: [Interno, Wallet]
+      summary: Notificar una actualización de pass al servicio de wallet
+      description: Interna. La invoca el servicio de passes (no los clientes) tras regenerar un pass para que Apple/Google Wallet reciba la actualización. Exige JWT de usuario. Migrada desde brew-pay-native-app/supabase/functions.
+      operationId: notifyWalletUpdate
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pub_id]
+              properties:
+                pub_id: { type: string, format: uuid }
+                platform: { type: string, default: ios }
+      responses:
+        '200': { description: Procesado }
+        '401':
+          description: Sesión requerida
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
   /v1/update-wallet-pass:
     post:
       tags: [Interno, Wallet]

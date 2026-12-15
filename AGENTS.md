@@ -54,3 +54,17 @@ No hay tests automatizados; la CI valida la spec y el typecheck.
 Ver `PUBIFY.md` en `brew-pay-web-app`. Repos hermanos: `brew-pay-web-app`
 (posee las migraciones de BD), `brew-pay-native-app`, `brew-pay-web-admin-app`,
 `brew-pay-landing-page`.
+
+## Funciones en producción FUERA del scope de esta API
+
+El proyecto Supabase `flyqqxrkgebekbcrloxy` es compartido con KaraoPub. Estas
+funciones están desplegadas pero NO forman parte de PubiPoints — no copiarlas
+ni migrarlas aquí:
+
+- `create-product-with-variants`, `calculate-pub-status`, `admin-pubs-user`,
+  `pub-websocket` — sin fuente en los repos de Pubify; presumiblemente de
+  KaraoPub. No tocar.
+- `pub-scheduler`, `pub-status-monitor` — infra de cron compartida; su fuente
+  queda en `brew-pay-web-app/supabase/functions` por la dependencia de KaraoPub.
+- `validate-nfc` — legacy de native, solo existe como fallback de
+  `validate-nfc-transaction`; no migrar, desaparecerá con el fallback.

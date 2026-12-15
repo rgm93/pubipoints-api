@@ -46,3 +46,9 @@ verify_jwt = false
 # Migrada desde brew-pay-web-admin-app/supabase/functions.
 [functions.raffle-management]
 verify_jwt = true
+
+# Notificación de actualización de passes al servicio de wallet. Migrada desde
+# brew-pay-native-app/supabase/functions; interna (la invoca el servicio de
+# passes, no los clientes).
+[functions.notify-wallet-update]
+verify_jwt = true
