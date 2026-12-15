@@ -25,10 +25,9 @@ No hay tests automatizados; la CI valida la spec y el typecheck.
 
 ## Estructura
 
-- `supabase/functions/` — edge functions. Copia de `brew-pay-web-app` +
-  `delete-account` (de `brew-pay-native-app`). NO borrar los orígenes: la
-  migración es gradual y las URLs no cambian (mismo proyecto Supabase
-  `flyqqxrkgebekbcrloxy`).
+- `supabase/functions/` — fuente única de las edge functions de Pubify. Los orígenes en
+  `brew-pay-web-app` y `brew-pay-native-app` ya fueron eliminados (2026-12).
+  Los despliegues a producción se hacen desde este repo.
 - `supabase/config.toml` — `verify_jwt` por función, replicando las configs de
   web-app y native-app.
 - `openapi.yaml` — spec de todos los endpoints, paths `/v1/<function>`.
