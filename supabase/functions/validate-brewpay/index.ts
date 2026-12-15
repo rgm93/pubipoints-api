@@ -99,8 +99,10 @@ serve(async req => {
 
     console.log('Is points payment:', isPointsPayment, 'Points amount:', pointsAmount);
 
-    // Handle points update
-    if (isPointsPayment) {
+    // Handle points update (skipped for free birthday gifts — points_earned = 0)
+    if (pointsAmount === 0) {
+      console.log('Zero-points transaction (birthday gift) — no points update');
+    } else if (isPointsPayment) {
       // Deduct points from user
       console.log('Deducting points from user');
 
@@ -123,7 +125,7 @@ serve(async req => {
       const { error: pointsError } = await supabase
         .from('user_pub_points')
         .update({
-          points: currentPoints.points - pointsAmount,
+          points: currentPoints.points - Math.abs(pointsAmount),
           updated_at: new Date().toISOString(),
         })
         .eq('user_id', userId)
@@ -211,6 +213,42 @@ serve(async req => {
     }
 
     console.log('Transaction validated successfully');
+
+    // Birthday gift: claim the linked reward (pub decides which drink is
+    // served — product stays null on the transaction).
+    if (transaction.birthday_reward_id) {
+      const { data: reward, error: rewardError } = await supabase
+        .from('birthday_rewards')
+        .update({
+          status: 'claimed',
+          pub_id: pubId,
+          transaction_id: transaction.id,
+          redeemed_at: new Date().toISOString(),
+          redeemed_by: waiterId,
+        })
+        .eq('id', transaction.birthday_reward_id)
+        .eq('status', 'available')
+        // birthday rewards bind the pub at claim; pub gifts are bound at grant
+        .or(`pub_id.is.null,pub_id.eq.${pubId}`)
+        .select('kind')
+        .single();
+      if (rewardError) {
+        console.warn('Birthday reward claim failed:', rewardError);
+      }
+      const isPubGift = reward?.kind === 'pub_gift';
+      await supabase.from('notifications').insert({
+        user_id: userId,
+        type: 'success',
+        title: '¡Que lo disfrutes! 🎂',
+        message: isPubGift
+          ? 'Tu consumición de regalo ha sido validada — a disfrutarla'
+          : 'Tu consumición de cumpleaños ha sido validada — brinda por tu año',
+        metadata: {
+          kind: isPubGift ? 'pub_gift_claimed' : 'birthday_gift_claimed',
+          reward_id: transaction.birthday_reward_id,
+        },
+      });
+    }
 
     // Wallet pass updates are handled by the user_pub_points DB trigger
     // (update-wallet-pass edge function) — covers every mutation path.

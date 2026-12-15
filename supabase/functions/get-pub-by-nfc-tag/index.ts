@@ -15,28 +15,56 @@ serve(async req => {
   try {
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_ANON_KEY') ?? ''
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
 
     const { tagId } = await req.json();
+    const rawTagId = String(tagId ?? '')
+      .trim()
+      .toUpperCase()
+      .replace(/[:\s\-]/g, '');
+    const normalizedTagId = rawTagId.length % 2 !== 0 ? '0' + rawTagId : rawTagId;
 
-    console.log('Getting pub by NFC tag:', tagId);
+    console.log('Getting pub by NFC tag:', normalizedTagId);
 
-    const { data: nfcTag, error } = await supabase
+    const { data: nfcTags, error } = await supabase
       .from('nfc_tags')
-      .select(`
+      .select(
+        `
         *,
         pubs(id, name, slug, logo_url, description, points_per_euro, is_active, validation_mode)
-      `)
-      .eq('tag_id', tagId)
+      `,
+      )
       .eq('is_active', true)
-      .single();
+      .not('tag_id', 'is', null);
+
+    const nfcTag =
+      nfcTags?.find(
+        (item: { id?: string; tag_id?: string | null }) =>
+          (() => {
+            const s = String(item.tag_id ?? '')
+              .trim()
+              .toUpperCase()
+              .replace(/[:\s\-]/g, '');
+            return s.length % 2 !== 0 ? '0' + s : s;
+          })() === normalizedTagId ||
+          (() => {
+            const s = String(item.id ?? '')
+              .trim()
+              .toUpperCase()
+              .replace(/[:\s\-]/g, '');
+            return s.length % 2 !== 0 ? '0' + s : s;
+          })() === normalizedTagId,
+      ) ?? null;
 
     if (error || !nfcTag) {
-      console.error('NFC tag not found:', error);
+      console.error('NFC tag not found for physical ID:', normalizedTagId, error);
       return new Response(
-        JSON.stringify({ error: 'NFC tag not found or inactive' }),
-        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ success: false, message: 'NFC tag not found or inactive' }),
+        {
+          status: 200,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
       );
     }
 
@@ -44,18 +72,19 @@ serve(async req => {
     if (nfcTag.pubs.validation_mode === 'manual') {
       console.log('Pub does not support NFC validation');
       return new Response(
-        JSON.stringify({ 
-          error: 'This pub does not support NFC validation. Please use manual validation.' 
+        JSON.stringify({
+          success: false,
+          message: 'This pub does not support NFC validation. Please use manual validation.',
         }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
     }
 
     console.log('Pub found:', nfcTag.pubs.name);
 
     return new Response(
-      JSON.stringify({ 
-        success: true, 
+      JSON.stringify({
+        success: true,
         pub: nfcTag.pubs,
         nfcTag: {
           id: nfcTag.id,
@@ -63,16 +92,16 @@ serve(async req => {
           latitude: nfcTag.latitude,
           longitude: nfcTag.longitude,
           location_radius_meters: nfcTag.location_radius_meters,
-        }
+        },
       }),
-      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   } catch (error: unknown) {
     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
     console.error('Error getting pub by NFC tag:', error);
-    return new Response(
-      JSON.stringify({ error: errorMessage }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-    );
+    return new Response(JSON.stringify({ success: false, message: errorMessage }), {
+      status: 200,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
   }
 });

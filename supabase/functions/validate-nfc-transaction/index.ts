@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -22,6 +23,108 @@ function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: numbe
   return R * c;
 }
 
+// >999m renders as "1km", "1,1km" (es) or "1.1km" (en); below that, meters.
+function formatDistance(meters: number, locale: 'es' | 'en'): string {
+  if (meters > 999) {
+    const trimmed = (meters / 1000).toFixed(1).replace(/\.0$/, '');
+    return `${locale === 'es' ? trimmed.replace('.', ',') : trimmed}km`;
+  }
+  return `${Math.round(meters)}m`;
+}
+
+async function computeSerialNumber(userId: string, pubId: string): Promise<string> {
+  const data = new TextEncoder().encode(`${userId}:${pubId}`);
+  const buf = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(buf))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 32);
+}
+
+async function computePassAuthToken(secret: string, serial: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(serial));
+  return Array.from(new Uint8Array(sig))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 32);
+}
+
+// deno-lint-ignore no-explicit-any
+async function updateWalletPass(supabase: any, userId: string, pubId: string, points: number) {
+  const svcUrl = (Deno.env.get('WALLET_PASS_SERVICE_URL') ?? '').replace(/\/$/, '');
+  const svcToken = Deno.env.get('WALLET_PASS_SERVICE_TOKEN') ?? '';
+  const wsSvcUrl = Deno.env.get('WALLET_WEB_SERVICE_URL') ?? '';
+  const authSecret = Deno.env.get('WALLET_PASS_AUTH_SECRET') ?? '';
+  const passTypeId = Deno.env.get('APPLE_PASS_TYPE_IDENTIFIER') ?? '';
+  const appUrl = (Deno.env.get('PUBLIC_APP_URL') ?? 'https://app.pubify.es').replace(/\/$/, '');
+  if (!svcUrl || !svcToken) return;
+
+  const { data: pub } = await supabase.from('pubs').select('*').eq('id', pubId).single();
+  if (!pub) return;
+  const { data: profile } = await supabase
+    .from('profiles')
+    .select('email')
+    .eq('id', userId)
+    .single();
+  const serial = await computeSerialNumber(userId, pubId);
+  const authToken =
+    wsSvcUrl && authSecret ? await computePassAuthToken(authSecret, serial) : undefined;
+
+  const passRes = await fetch(`${svcUrl}/generate-pass`, {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${svcToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      user: { id: userId, email: profile?.email ?? '' },
+      pub: { ...pub, logo_url: pub.logo_url || null },
+      points,
+      deepLink: `pubify://pub/${pubId}`,
+      webUrl: `${appUrl}/pub/${pubId}`,
+      ...(wsSvcUrl ? { webServiceURL: wsSvcUrl } : {}),
+      ...(authToken ? { authenticationToken: authToken } : {}),
+    }),
+  });
+  if (!passRes.ok) {
+    console.warn('[wallet] generate-pass failed:', passRes.status);
+    return;
+  }
+
+  await supabase.storage
+    .from('wallet-passes')
+    .upload(`${userId}/${pubId}.pkpass`, await passRes.arrayBuffer(), {
+      contentType: 'application/vnd.apple.pkpass',
+      upsert: true,
+    });
+  await supabase
+    .from('wallet_serials')
+    .upsert(
+      { serial_number: serial, user_id: userId, pub_id: pubId, user_email: profile?.email ?? '' },
+      { onConflict: 'serial_number' },
+    );
+
+  if (passTypeId) {
+    await fetch(`${svcUrl}/push-update`, {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${svcToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serial_number: serial, pass_type_id: passTypeId }),
+    });
+  }
+  console.log('[wallet] Pass updated for', userId, 'points:', points);
+}
+
+const errResponse = (message: string, errorText?: string) =>
+  new Response(JSON.stringify({ success: false, error: errorText ?? message, message }), {
+    status: 200,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+
 serve(async req => {
   // Handle CORS preflight requests
   if (req.method === 'OPTIONS') {
@@ -35,13 +138,22 @@ serve(async req => {
     );
 
     const { transactionCode, nfcTagId, userLatitude, userLongitude } = await req.json();
+    const rawPhysicalTagId = String(nfcTagId ?? '')
+      .trim()
+      .toUpperCase()
+      .replace(/[:\s\-]/g, '');
+    const normalizedPhysicalTagId =
+      rawPhysicalTagId.length % 2 !== 0 ? '0' + rawPhysicalTagId : rawPhysicalTagId;
 
-    console.log('Validating NFC transaction:', { transactionCode, nfcTagId });
+    console.log('Validating NFC transaction:', {
+      transactionCode,
+      physicalTagId: normalizedPhysicalTagId,
+    });
 
     // Get the user ID from the auth header
     const authHeader = req.headers.get('Authorization');
     if (!authHeader) {
-      throw new Error('No authorization header');
+      return errResponse('No authorization header', 'No authorization header');
     }
 
     const token = authHeader.replace('Bearer ', '');
@@ -52,84 +164,116 @@ serve(async req => {
 
     if (authError || !user) {
       console.error('Auth error:', authError);
-      throw new Error('Unauthorized');
+      return errResponse('Unauthorized', 'Unauthorized');
     }
 
     const userId = user.id;
     console.log('User ID:', userId);
 
-    // 1. Verify cooldown of 10 minutes for this user at this NFC tag
-    const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-
-    const { data: recentValidation, error: cooldownError } = await supabase
-      .from('nfc_validations')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('nfc_tag_id', nfcTagId)
-      .gt('validated_at', tenMinutesAgo)
-      .maybeSingle();
-
-    if (recentValidation) {
-      const msRemaining =
-        new Date(recentValidation.validated_at).getTime() + 10 * 60 * 1000 - Date.now();
-      const timeRemaining = Math.ceil(msRemaining / 60000);
-      console.log('Cooldown active, ms remaining:', msRemaining, 'rounded:', timeRemaining);
-      if (msRemaining > 0) {
-        return new Response(
-          JSON.stringify({
-            error: `Cooldown active. Please wait ${timeRemaining} minute${timeRemaining !== 1 ? 's' : ''} before validating again.`,
-          }),
-          { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-        );
-      }
-      // msRemaining <= 0: cooldown effectively expired, continue validation
-    }
-
-    // 2. Get NFC tag information and verify pub validation mode
-    const { data: nfcTag, error: tagError } = await supabase
+    // 1. Get NFC tag UUID first (needed for cooldown and all DB writes)
+    const { data: nfcTags, error: tagError } = await supabase
       .from('nfc_tags')
-      .select('*, pubs(validation_mode)')
-      .eq('id', nfcTagId)
-      .single();
+      .select(
+        '*, pubs(validation_mode, latitude, longitude, location_radius_meters, cooldown_minutes)',
+      )
+      .eq('is_active', true);
+
+    const nfcTag =
+      nfcTags?.find(
+        (item: { id?: string; tag_id?: string | null }) =>
+          (() => {
+            const s = String(item.tag_id ?? '')
+              .trim()
+              .toUpperCase()
+              .replace(/[:\s\-]/g, '');
+            return s.length % 2 !== 0 ? '0' + s : s;
+          })() === normalizedPhysicalTagId,
+      ) ?? null;
 
     if (tagError || !nfcTag) {
-      console.error('NFC tag not found:', tagError);
-      return new Response(JSON.stringify({ error: 'NFC tag not found' }), {
-        status: 404,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      console.error('NFC tag not found for physical ID:', normalizedPhysicalTagId, tagError);
+      return errResponse('NFC tag not found or inactive', 'NFC tag not found or inactive');
     }
+
+    // nfcTagUUID is the actual uuid PK of nfc_tags row
+    const nfcTagUUID: string = nfcTag.id;
+    console.log('Resolved NFC tag UUID:', nfcTagUUID);
 
     // Verify that the pub supports NFC validation
     if (nfcTag.pubs.validation_mode === 'manual') {
       console.log('Pub does not support NFC validation');
-      return new Response(
-        JSON.stringify({
-          error: 'This pub does not support NFC validation. Please use manual validation.',
-        }),
-        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      return errResponse(
+        'This pub does not support NFC validation. Please use manual validation.',
+        'This pub does not support NFC validation. Please use manual validation.',
       );
     }
 
-    // 3. Verify user location (if provided and tag has location)
-    let distanceFromTag: number | null = null;
-    if (userLatitude && userLongitude && nfcTag.latitude && nfcTag.longitude) {
-      distanceFromTag = calculateDistance(
-        userLatitude,
-        userLongitude,
-        nfcTag.latitude,
-        nfcTag.longitude,
-      );
+    // 2. Verify the pub-specific cooldown (using UUID FK).
+    // Add 30 seconds to avoid client/server clock differences.
+    const cooldownMinutes = Math.max(0, Number(nfcTag.pubs?.cooldown_minutes ?? 10));
+    const cooldownMilliseconds = cooldownMinutes * 60 * 1000;
+    const { data: recentValidation } =
+      cooldownMinutes > 0
+        ? await supabase
+            .from('nfc_validations')
+            .select('validated_at')
+            .eq('user_id', userId)
+            .eq('nfc_tag_id', nfcTagUUID)
+            .gt('validated_at', new Date(Date.now() - cooldownMilliseconds - 30000).toISOString())
+            .maybeSingle()
+        : { data: null };
 
-      const maxDistance = nfcTag.location_radius_meters || 50;
-      if (distanceFromTag > maxDistance) {
-        console.log('User too far from NFC tag:', distanceFromTag);
-        return new Response(
-          JSON.stringify({
-            error: `You are too far from the NFC tag. Distance: ${Math.round(distanceFromTag)}m`,
-          }),
-          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-        );
+    if (recentValidation) {
+      const timeRemaining = Math.max(
+        0,
+        Math.ceil(
+          (new Date(recentValidation.validated_at).getTime() + cooldownMilliseconds - Date.now()) /
+            60000,
+        ),
+      );
+      console.log('Cooldown active, time remaining:', timeRemaining);
+      // error text uses English so web-app's pattern match /wait (\d+) minutes/ still works
+      return new Response(
+        JSON.stringify({
+          success: false,
+          error: `Cooldown active. Please wait ${timeRemaining} minutes before validating again.`,
+          message: `Cooldown activo. Por favor espera ${timeRemaining} minutos.`,
+          cooldown_minutes: cooldownMinutes,
+          time_remaining_minutes: timeRemaining,
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    // 3. Verify user location. The pub's coordinates gate the general area;
+    // when the tag also carries its own coordinates the user must be inside
+    // ITS radius too — a tag carried away from its registered spot fails
+    // even while the user stands inside the pub's zone.
+    let distanceFromTag: number | null = null;
+    const locationChecks = [
+      {
+        lat: nfcTag.pubs?.latitude ?? null,
+        lng: nfcTag.pubs?.longitude ?? null,
+        radius: nfcTag.pubs?.location_radius_meters ?? nfcTag.location_radius_meters ?? 100,
+      },
+      {
+        lat: nfcTag.latitude ?? null,
+        lng: nfcTag.longitude ?? null,
+        radius: nfcTag.location_radius_meters ?? 100,
+      },
+    ].filter(c => c.lat !== null && c.lng !== null);
+
+    if (userLatitude && userLongitude) {
+      for (const check of locationChecks) {
+        const d = calculateDistance(userLatitude, userLongitude, check.lat!, check.lng!);
+        distanceFromTag = d;
+        console.log('Location check:', { d, max: check.radius, lat: check.lat, lng: check.lng });
+        if (d > check.radius) {
+          return errResponse(
+            `Estás demasiado lejos del punto de validación. Distancia: ${formatDistance(d, 'es')} (máximo: ${formatDistance(check.radius, 'es')})`,
+            `You are too far from the validation point. Distance: ${formatDistance(d, 'en')} (max: ${formatDistance(check.radius, 'en')})`,
+          );
+        }
       }
     }
 
@@ -143,10 +287,10 @@ serve(async req => {
 
     if (txError || !transaction) {
       console.error('Transaction not found:', txError);
-      return new Response(JSON.stringify({ error: 'Transaction not found or already validated' }), {
-        status: 404,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      return errResponse(
+        'Transaction not found or already validated',
+        'Transaction not found or already validated',
+      );
     }
 
     // Check if transaction is expired
@@ -157,29 +301,29 @@ serve(async req => {
         .update({ status: 'expired' })
         .eq('id', transaction.id);
 
-      return new Response(JSON.stringify({ error: 'Transaction expired' }), {
-        status: 400,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      return errResponse('Transaction expired', 'Transaction expired');
     }
 
     // Verify that the transaction belongs to the same pub as the NFC tag
     if (transaction.pub_id !== nfcTag.pub_id) {
       console.log('Transaction does not belong to this pub');
-      return new Response(JSON.stringify({ error: 'Transaction does not belong to this pub' }), {
-        status: 400,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      return errResponse(
+        'Transaction does not belong to this pub',
+        'Transaction does not belong to this pub',
+      );
     }
 
     const isPointsPayment = transaction.points_earned < 0;
     const pointsAmount = transaction.points_earned;
     const pubId = transaction.pub_id;
+    let finalPoints = 0;
 
     console.log('Transaction details:', { isPointsPayment, pointsAmount, pubId });
 
-    // 5. Update points
-    if (isPointsPayment) {
+    // 5. Update points (skipped for free birthday gifts — points_earned = 0)
+    if (pointsAmount === 0) {
+      console.log('Zero-points transaction (birthday gift) — no points update');
+    } else if (isPointsPayment) {
       // Deduct points from user
       console.log('Deducting points from user');
 
@@ -192,10 +336,7 @@ serve(async req => {
 
       if (!currentPoints || currentPoints.points < Math.abs(pointsAmount)) {
         console.log('Insufficient points');
-        return new Response(JSON.stringify({ error: 'Insufficient points' }), {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
+        return errResponse('Insufficient points', 'Insufficient points');
       }
 
       const { error: pointsError } = await supabase
@@ -212,6 +353,7 @@ serve(async req => {
         throw pointsError;
       }
 
+      finalPoints = currentPoints.points - Math.abs(pointsAmount);
       console.log('Points deducted successfully');
     } else {
       // Add points to user
@@ -241,6 +383,7 @@ serve(async req => {
         throw pointsError;
       }
 
+      finalPoints = newTotalPoints;
       console.log('Points added successfully, new total:', newTotalPoints);
 
       // Update totalPointsEarned in profile (only when earning points, not deducting)
@@ -272,7 +415,7 @@ serve(async req => {
       .insert({
         user_id: userId,
         pub_id: pubId,
-        nfc_tag_id: nfcTagId,
+        nfc_tag_id: nfcTagUUID,
         transaction_id: transaction.id,
         user_latitude: userLatitude,
         user_longitude: userLongitude,
@@ -294,7 +437,7 @@ serve(async req => {
         validated_by: userId,
         validated_at: new Date().toISOString(),
         validation_method: 'nfc',
-        nfc_tag_id: nfcTagId,
+        nfc_tag_id: nfcTagUUID,
         nfc_validation_id: nfcValidation?.id,
       })
       .eq('id', transaction.id);
@@ -306,9 +449,54 @@ serve(async req => {
 
     console.log('Transaction validated successfully via NFC');
 
+    // Birthday gift: claim the linked reward (pub decides which drink is
+    // served — product stays null on the transaction).
+    if (transaction.birthday_reward_id) {
+      const { data: reward, error: rewardError } = await supabase
+        .from('birthday_rewards')
+        .update({
+          status: 'claimed',
+          pub_id: pubId,
+          transaction_id: transaction.id,
+          redeemed_at: new Date().toISOString(),
+          redeemed_by: userId,
+        })
+        .eq('id', transaction.birthday_reward_id)
+        .eq('status', 'available')
+        // birthday rewards bind the pub at claim; pub gifts are bound at grant
+        .or(`pub_id.is.null,pub_id.eq.${pubId}`)
+        .select('kind')
+        .single();
+      if (rewardError) {
+        console.warn('Birthday reward claim failed:', rewardError);
+      }
+      const isPubGift = reward?.kind === 'pub_gift';
+      await supabase.from('notifications').insert({
+        user_id: userId,
+        type: 'success',
+        title: '¡Que lo disfrutes! 🎂',
+        message: isPubGift
+          ? 'Tu consumición de regalo ha sido validada — a disfrutarla'
+          : 'Tu consumición de cumpleaños ha sido validada — brinda por tu año',
+        metadata: {
+          kind: isPubGift ? 'pub_gift_claimed' : 'birthday_gift_claimed',
+          reward_id: transaction.birthday_reward_id,
+        },
+      });
+    }
+
+    // 8. Update wallet pass (fire-and-forget) — skipped for 0-point gifts:
+    // the balance didn't change and writing 0 would blank the pass.
+    if (pointsAmount !== 0) {
+      updateWalletPass(supabase, userId, pubId, finalPoints).catch(err =>
+        console.warn('[wallet] Non-critical wallet update error:', err?.message),
+      );
+    }
+
     return new Response(
       JSON.stringify({
         success: true,
+        cooldown_minutes: cooldownMinutes,
         transaction: {
           id: transaction.id,
           points: pointsAmount,
@@ -321,9 +509,6 @@ serve(async req => {
   } catch (error: unknown) {
     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
     console.error('NFC validation error:', error);
-    return new Response(JSON.stringify({ error: errorMessage }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return errResponse(errorMessage, errorMessage);
   }
 });
