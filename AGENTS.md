@@ -5,7 +5,7 @@ Supabase, spec OpenAPI y cliente TypeScript consumido vía `github:` por las app
 (web, nativa y, en el futuro, otros negocios).
 
 - Repo: https://github.com/rgm93/pubipoints-api
-- Package name: `pubipoints` (instalado como `github:rgm93/pubipoints-api#v1.0.0`)
+- Package name: `pubipoints` (instalado vía tags `github:rgm93/pubipoints-api#vX.Y.Z`; admin usa `#v1.1.0`, web/native `#v1.0.0`)
 
 ## Stack
 
