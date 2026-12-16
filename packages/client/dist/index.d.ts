@@ -179,6 +179,8 @@ export interface DeletePubEventResponse {
 export interface DrawRaffleWinnersRequest {
     raffleId: string;
     pubId: string;
+    /** Permite finalizar el sorteo antes de end_date (solo dueño del negocio). */
+    force?: boolean;
 }
 export interface RaffleWinnerProfile {
     id: string;

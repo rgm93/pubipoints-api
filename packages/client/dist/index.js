@@ -154,6 +154,7 @@ export function createPubiPointsClient(options = {}) {
             action: 'draw_winners',
             raffleId: req.raffleId,
             pubId: req.pubId,
+            force: req.force === true,
         }),
     };
 }

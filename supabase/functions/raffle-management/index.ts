@@ -23,7 +23,7 @@ serve(async req => {
       }
     );
 
-    const { action, raffleId, pubId } = await req.json();
+    const { action, raffleId, pubId, force } = await req.json();
 
     if (action === 'draw_winners') {
       console.log(`Drawing winners for raffle ${raffleId}`);
@@ -44,7 +44,8 @@ serve(async req => {
         throw new Error('Winners already selected for this raffle');
       }
 
-      if (new Date(raffle.end_date) > new Date()) {
+      // force=true permite al dueño finalizar el sorteo antes de la fecha de fin
+      if (!force && new Date(raffle.end_date) > new Date()) {
         throw new Error('Raffle has not ended yet');
       }
 

@@ -524,6 +524,11 @@ paths:
                 action: { type: string, enum: [draw_winners] }
                 raffleId: { type: string, format: uuid }
                 pubId: { type: string, format: uuid }
+                force:
+                  type: boolean
+                  default: false
+                  description: Permite finalizar el sorteo antes de end_date
+
       responses:
         '200':
           description: Ganadores seleccionados
