@@ -22,6 +22,8 @@ function rpcErrorStatus(code: string) {
     case 'already_entered':
       return 409;
     case 'insufficient_points':
+    case 'level_too_low':
+      return 403;
     case 'raffle_not_active':
     case 'raffle_not_started':
     case 'raffle_ended':
@@ -64,6 +66,7 @@ serve(async req => {
         'not_authenticated',
         'raffle_not_found',
         'raffle_not_active',
+        'level_too_low',
         'raffle_not_started',
         'raffle_ended',
         'already_entered',
