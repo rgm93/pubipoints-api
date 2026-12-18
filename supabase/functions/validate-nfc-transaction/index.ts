@@ -317,6 +317,8 @@ serve(async req => {
     const pointsAmount = transaction.points_earned;
     const pubId = transaction.pub_id;
     let finalPoints = 0;
+    let amountToCharge = Math.abs(pointsAmount);
+    let levelAdjusted = false;
 
     console.log('Transaction details:', { isPointsPayment, pointsAmount, pubId });
 
@@ -324,6 +326,49 @@ serve(async req => {
     if (pointsAmount === 0) {
       console.log('Zero-points transaction (birthday gift) — no points update');
     } else if (isPointsPayment) {
+
+    // ── Anti-fraude: el importe de un pago con puntos lo resuelve el servidor ──
+    const itemId = transaction.product_id ?? transaction.promotion_id ?? null;
+    const itemTable = transaction.product_id
+      ? 'products'
+      : transaction.promotion_id
+        ? 'promotions'
+        : null;
+    if (isPointsPayment && itemTable && itemId) {
+      const { data: item } = await supabase
+        .from(itemTable)
+        .select('points_cost, level_prices, min_level')
+        .eq('id', itemId)
+        .maybeSingle();
+      if (item) {
+        const { data: userLevel } = await supabase.rpc('get_user_level', {
+          p_user_id: userId,
+          p_pub_id: pubId,
+        });
+        const level = userLevel ?? 'chapa';
+        if (item.min_level) {
+          const { data: userRank } = await supabase.rpc('level_rank', { p_level: level });
+          const { data: minRank } = await supabase.rpc('level_rank', { p_level: item.min_level });
+          if ((userRank ?? 0) < (minRank ?? 0)) {
+            console.log('Level too low:', level, 'requires', item.min_level);
+            return errResponse('level_too_low', `Requiere nivel ${item.min_level}`);
+          }
+        }
+        const { data: resolved } = await supabase.rpc('resolve_level_price', {
+          p_level_prices: item.level_prices,
+          p_base_price: item.points_cost ?? 0,
+          p_level: level,
+        });
+        if (typeof resolved === 'number') {
+          amountToCharge = resolved;
+          levelAdjusted = amountToCharge !== Math.abs(pointsAmount);
+          if (levelAdjusted) {
+            console.log('Price corrected server-side:', Math.abs(pointsAmount), '->', amountToCharge);
+          }
+        }
+      }
+    }
+
       // Deduct points from user
       console.log('Deducting points from user');
 
@@ -334,7 +379,7 @@ serve(async req => {
         .eq('pub_id', pubId)
         .single();
 
-      if (!currentPoints || currentPoints.points < Math.abs(pointsAmount)) {
+      if (!currentPoints || currentPoints.points < amountToCharge) {
         console.log('Insufficient points');
         return errResponse('Insufficient points', 'Insufficient points');
       }
@@ -342,7 +387,7 @@ serve(async req => {
       const { error: pointsError } = await supabase
         .from('user_pub_points')
         .update({
-          points: currentPoints.points - Math.abs(pointsAmount),
+          points: currentPoints.points - amountToCharge,
           updated_at: new Date().toISOString(),
         })
         .eq('user_id', userId)
@@ -353,7 +398,7 @@ serve(async req => {
         throw pointsError;
       }
 
-      finalPoints = currentPoints.points - Math.abs(pointsAmount);
+      finalPoints = currentPoints.points - amountToCharge;
       console.log('Points deducted successfully');
     } else {
       // Add points to user
@@ -420,6 +465,7 @@ serve(async req => {
         user_latitude: userLatitude,
         user_longitude: userLongitude,
         distance_from_tag_meters: distanceFromTag,
+        ...(levelAdjusted ? { points_earned: -amountToCharge } : {}),
         validation_method: 'nfc',
       })
       .select()

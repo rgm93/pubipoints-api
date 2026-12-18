@@ -96,6 +96,8 @@ serve(async req => {
     const userId = transaction.user_id;
     const pubId = transaction.pub_id;
     let finalPoints = 0;
+    let amountToCharge = Math.abs(pointsAmount);
+    let levelAdjusted = false;
 
     console.log('Is points payment:', isPointsPayment, 'Points amount:', pointsAmount);
 
@@ -103,6 +105,56 @@ serve(async req => {
     if (pointsAmount === 0) {
       console.log('Zero-points transaction (birthday gift) — no points update');
     } else if (isPointsPayment) {
+
+    // ── Anti-fraude: el importe de un pago con puntos lo resuelve el servidor ──
+    // El importe nace en el cliente y no es de confianza: si la transacción
+    // referencia un producto o promoción, el precio real se recalcula aquí con
+    // el nivel del usuario (precios por nivel + nivel mínimo). Si difiere del
+    // importe del cliente, se cobra el correcto y se corrige la transacción.
+    const itemId = transaction.product_id ?? transaction.promotion_id ?? null;
+    const itemTable = transaction.product_id
+      ? 'products'
+      : transaction.promotion_id
+        ? 'promotions'
+        : null;
+    if (isPointsPayment && itemTable && itemId) {
+      const { data: item } = await supabase
+        .from(itemTable)
+        .select('points_cost, level_prices, min_level')
+        .eq('id', itemId)
+        .maybeSingle();
+      if (item) {
+        const { data: userLevel } = await supabase.rpc('get_user_level', {
+          p_user_id: userId,
+          p_pub_id: pubId,
+        });
+        const level = userLevel ?? 'chapa';
+        if (item.min_level) {
+          const { data: userRank } = await supabase.rpc('level_rank', { p_level: level });
+          const { data: minRank } = await supabase.rpc('level_rank', { p_level: item.min_level });
+          if ((userRank ?? 0) < (minRank ?? 0)) {
+            console.log('Level too low:', level, 'requires', item.min_level);
+            return new Response(JSON.stringify({ error: 'level_too_low', required_level: item.min_level }), {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+          }
+        }
+        const { data: resolved } = await supabase.rpc('resolve_level_price', {
+          p_level_prices: item.level_prices,
+          p_base_price: item.points_cost ?? 0,
+          p_level: level,
+        });
+        if (typeof resolved === 'number') {
+          amountToCharge = resolved;
+          levelAdjusted = amountToCharge !== Math.abs(pointsAmount);
+          if (levelAdjusted) {
+            console.log('Price corrected server-side:', Math.abs(pointsAmount), '->', amountToCharge);
+          }
+        }
+      }
+    }
+
       // Deduct points from user
       console.log('Deducting points from user');
 
@@ -114,7 +166,7 @@ serve(async req => {
         .eq('pub_id', pubId)
         .single();
 
-      if (!currentPoints || currentPoints.points < pointsAmount) {
+      if (!currentPoints || currentPoints.points < amountToCharge) {
         return new Response(JSON.stringify({ error: 'Insufficient points' }), {
           status: 400,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -125,7 +177,7 @@ serve(async req => {
       const { error: pointsError } = await supabase
         .from('user_pub_points')
         .update({
-          points: currentPoints.points - Math.abs(pointsAmount),
+          points: currentPoints.points - amountToCharge,
           updated_at: new Date().toISOString(),
         })
         .eq('user_id', userId)
@@ -136,7 +188,7 @@ serve(async req => {
         throw pointsError;
       }
 
-      finalPoints = currentPoints.points - Math.abs(pointsAmount);
+      finalPoints = currentPoints.points - amountToCharge;
       console.log('Points deducted successfully');
     } else {
       // Add points to user
@@ -204,6 +256,7 @@ serve(async req => {
         status: 'validated',
         validated_by: waiterId,
         validated_at: new Date().toISOString(),
+        ...(levelAdjusted ? { points_earned: -amountToCharge } : {}),
       })
       .eq('id', transaction.id);
 
