@@ -31,14 +31,14 @@ serve(async req => {
     const { qr_payload } = await req.json();
     if (typeof qr_payload !== 'string') throw new Error('qr_payload required');
 
-    const match = /^pubify:\/\/member\/([0-9a-f-]{36})\/([0-9a-f]{32})$/i.exec(qr_payload.trim());
-    if (!match) {
+    const memberMatch = /^pubify:\/\/member\/([0-9a-f-]{36})\/([0-9a-f]{32})$/i.exec(qr_payload.trim());
+    const voucherMatch = /^pubify:\/\/voucher\/(PV-[0-9A-F]{12})$/i.exec(qr_payload.trim());
+    if (!memberMatch && !voucherMatch) {
       return new Response(JSON.stringify({ error: 'qr_invalid' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
-    const [, pubId, token] = match;
 
     // El camarero solo puede escanear socios de SU pub.
     const { data: waiterProfile } = await supabase
@@ -46,6 +46,42 @@ serve(async req => {
       .select('pub_id, role')
       .eq('id', user.id)
       .single();
+
+    // ── Vale de premio ──
+    if (voucherMatch) {
+      const serial = voucherMatch[1].toUpperCase();
+      const { data: voucher } = await supabase
+        .from('raffle_vouchers')
+        .select('id, serial_number, prize, status, user_id, pub_id')
+        .eq('serial_number', serial)
+        .maybeSingle();
+
+      if (!voucher || !waiterProfile || !['waiter', 'owner'].includes(waiterProfile.role) || waiterProfile.pub_id !== voucher.pub_id) {
+        return new Response(JSON.stringify({ error: 'waiter_pub_mismatch' }), {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const { data: owner } = await supabase
+        .from('profiles')
+        .select('id, first_name, last_name, email')
+        .eq('id', voucher.user_id)
+        .single();
+
+      return new Response(
+        JSON.stringify({
+          voucher,
+          member: {
+            id: voucher.user_id,
+            name: [owner?.first_name, owner?.last_name].filter(Boolean).join(' ') || owner?.email || 'Socio',
+          },
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const [, pubId, token] = memberMatch!;
 
     if (!waiterProfile || !['waiter', 'owner'].includes(waiterProfile.role) || waiterProfile.pub_id !== pubId) {
       return new Response(JSON.stringify({ error: 'waiter_pub_mismatch' }), {

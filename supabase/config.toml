@@ -75,3 +75,6 @@ verify_jwt = true
 
 [functions.waiter-member-charge]
 verify_jwt = true
+
+[functions.voucher-wallet-pass]
+verify_jwt = true

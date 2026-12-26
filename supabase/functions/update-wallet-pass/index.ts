@@ -197,15 +197,47 @@ serve(async req => {
       return j({ error: 'Unauthorized' }, 401);
     }
 
-    const { user_id, pub_id, points } = await req.json();
-    if (!user_id || !pub_id || points === undefined || points === null) {
-      return j({ error: 'user_id, pub_id and points are required' }, 400);
+    const { user_id, pub_id, points, all_members } = await req.json();
+    if (!pub_id) {
+      return j({ error: 'pub_id is required' }, 400);
     }
 
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
     );
+
+    // Modo fan-out: contenido del pub cambió (eventos, promos, sorteos) →
+    // regenera el pase de cada socio que lo tenga instalado (wallet_serials),
+    // para refrescar el mini-tablero trasero.
+    if (all_members) {
+      const { data: serials } = await supabase
+        .from('wallet_serials')
+        .select('user_id')
+        .eq('pub_id', pub_id);
+      const users = [...new Set((serials || []).map((s: { user_id: string }) => s.user_id))];
+      // Fan-out en segundo plano: el trigger pg_net caduca a los 5s, así que
+      // respondemos ya y la regeneración continúa con waitUntil.
+      const fanOut = (async () => {
+        for (const uid of users) {
+          try {
+            await updateWalletPass(supabase, uid, pub_id, 0);
+          } catch (err) {
+            console.warn('[wallet] fan-out failed for', uid, err);
+          }
+        }
+      })();
+      if (typeof EdgeRuntime !== 'undefined' && EdgeRuntime.waitUntil) {
+        EdgeRuntime.waitUntil(fanOut);
+      } else {
+        await fanOut;
+      }
+      return j({ success: true, queued: users.length });
+    }
+
+    if (!user_id || points === undefined || points === null) {
+      return j({ error: 'user_id, pub_id and points are required' }, 400);
+    }
 
     await updateWalletPass(supabase, user_id, pub_id, points);
     return j({ success: true });

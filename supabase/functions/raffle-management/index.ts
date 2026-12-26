@@ -52,7 +52,7 @@ serve(async req => {
       // Get all entries for this raffle
       const { data: entries, error: entriesError } = await supabaseClient
         .from('raffle_entries')
-        .select('user_id')
+        .select('id, user_id')
         .eq('raffle_id', raffleId);
 
       if (entriesError) {
@@ -76,12 +76,30 @@ serve(async req => {
         selected_at: new Date().toISOString(),
       }));
 
-      const { error: winnersError } = await supabaseClient
+      const { data: insertedWinners, error: winnersError } = await supabaseClient
         .from('raffle_winners')
-        .insert(winnerInserts);
+        .insert(winnerInserts)
+        .select('id, user_id');
 
       if (winnersError) {
         throw new Error('Failed to insert winners');
+      }
+
+      // Emite un vale de premio por ganador (pase de wallet canjeable una vez)
+      const winnerByUser = new Map((insertedWinners || []).map(w => [w.user_id, w.id]));
+      const voucherInserts = winners.map(winner => ({
+        raffle_id: raffleId,
+        raffle_entry_id: winner.id,
+        winner_id: winnerByUser.get(winner.user_id) || null,
+        user_id: winner.user_id,
+        pub_id: pubId,
+        prize: raffle.name,
+      }));
+      const { error: vouchersError } = await supabaseClient
+        .from('raffle_vouchers')
+        .insert(voucherInserts);
+      if (vouchersError) {
+        console.error('Failed to issue raffle vouchers:', vouchersError);
       }
 
       // Update raffle status
