@@ -68,3 +68,10 @@ verify_jwt = false
 
 [functions.custom-email]
 verify_jwt = true
+
+# Modo QR del camarero — exige JWT del camarero (rol verificado en función).
+[functions.scan-member-qr]
+verify_jwt = true
+
+[functions.waiter-member-charge]
+verify_jwt = true
