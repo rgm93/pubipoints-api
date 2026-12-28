@@ -30,7 +30,7 @@ serve(async req => {
     } = await sb.auth.getUser(auth.replace('Bearer ', ''));
     if (ae || !user) return j({ success: false, error: 'Unauthorized' }, 401);
 
-    const { serial_number } = await req.json();
+    const { serial_number, platform = 'apple' } = await req.json();
     if (!serial_number) return j({ success: false, error: 'Missing serial_number' }, 400);
 
     const { data: voucher } = await sb
@@ -47,6 +47,25 @@ serve(async req => {
     const svcToken = Deno.env.get('WALLET_PASS_SERVICE_TOKEN') ?? '';
     if (!svcUrl || !svcToken) {
       return j({ success: false, error: 'Wallet service not configured' });
+    }
+
+    // Android: URL de guardado de Google Wallet (el objeto se genera al
+    // vuelo con el estado del vale — EXPIRED si ya está canjeado).
+    if (platform === 'google') {
+      const r = await fetch(svcUrl + '/voucher-google-pass', {
+        method: 'POST',
+        headers: {
+          'Authorization': 'Bearer ' + svcToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ serial_number: voucher.serial_number }),
+      });
+      if (!r.ok) {
+        const e = await r.text();
+        console.error('[voucher] google-pass failed:', r.status, e);
+        return j({ success: false, error: 'Pass service error ' + r.status }, 502);
+      }
+      return j(await r.json());
     }
 
     const storagePath = `${user.id}/voucher-${voucher.serial_number}.pkpass`;
