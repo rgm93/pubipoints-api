@@ -112,14 +112,15 @@ serve(async req => {
       });
     };
 
-    // Otorgar/cobrar puntos vía QR requiere que el pub tenga el modo QR.
+    // Otorgar/cobrar puntos vía QR requiere que el pub tenga el modo QR
+    // (validation_mode 'qr' o 'both').
     if (action !== 'redeem_voucher') {
       const { data: pubRow } = await supabase
         .from('pubs')
         .select('validation_mode')
         .eq('id', pubId)
         .single();
-      if (pubRow?.validation_mode !== 'qr') {
+      if (!['qr', 'both'].includes(pubRow?.validation_mode ?? '')) {
         return json({ error: 'qr_mode_disabled' }, 403);
       }
     }

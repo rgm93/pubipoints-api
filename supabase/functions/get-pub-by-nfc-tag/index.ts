@@ -69,7 +69,7 @@ serve(async req => {
     }
 
     // Verify that the pub supports NFC validation
-    if (nfcTag.pubs.validation_mode === 'manual') {
+    if (!['nfc', 'both'].includes(nfcTag.pubs.validation_mode)) {
       console.log('Pub does not support NFC validation');
       return new Response(
         JSON.stringify({
