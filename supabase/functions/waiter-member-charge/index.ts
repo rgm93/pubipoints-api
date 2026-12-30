@@ -40,7 +40,8 @@ serve(async req => {
     const body = await req.json();
     const { token, pub_id: pubId, action, product_id, promotion_id, voucher_id } = body;
 
-    if (!token || !pubId || !action) throw new Error('token, pub_id y action requeridos');
+    if (!pubId || !action) throw new Error('pub_id y action requeridos');
+    if (!token && action !== 'redeem_voucher') throw new Error('token requerido');
 
     // El camarero debe pertenecer al pub.
     const { data: waiterProfile } = await supabase
@@ -53,21 +54,35 @@ serve(async req => {
       return json({ error: 'waiter_pub_mismatch' }, 403);
     }
 
-    const { data: memberToken } = await supabase
-      .from('member_qr_tokens')
-      .select('id, user_id')
-      .eq('pub_id', pubId)
-      .eq('token', token)
-      .maybeSingle();
+    const { data: memberToken } = token
+      ? await supabase
+          .from('member_qr_tokens')
+          .select('id, user_id')
+          .eq('pub_id', pubId)
+          .eq('token', token)
+          .maybeSingle()
+      : { data: null };
 
-    if (!memberToken) {
+    // El canje de vale identifica al socio por el propio vale; el resto de
+    // acciones exigen token de socio válido.
+    let userId = memberToken?.user_id as string | undefined;
+    if (action === 'redeem_voucher' && !userId) {
+      const { data: v } = await supabase
+        .from('raffle_vouchers')
+        .select('user_id')
+        .eq('id', voucher_id)
+        .eq('pub_id', pubId)
+        .maybeSingle();
+      if (v) userId = v.user_id;
+    }
+    if (!userId) {
       return json({ error: 'token_invalid_or_rotated' }, 404);
     }
-    const userId = memberToken.user_id;
 
     const txCode = () => `QR-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
 
     const rotateToken = async () => {
+      if (!memberToken) return;
       await supabase
         .from('member_qr_tokens')
         .update({
@@ -96,6 +111,18 @@ serve(async req => {
         metadata,
       });
     };
+
+    // Otorgar/cobrar puntos vía QR requiere que el pub tenga el modo QR.
+    if (action !== 'redeem_voucher') {
+      const { data: pubRow } = await supabase
+        .from('pubs')
+        .select('validation_mode')
+        .eq('id', pubId)
+        .single();
+      if (pubRow?.validation_mode !== 'qr') {
+        return json({ error: 'qr_mode_disabled' }, 403);
+      }
+    }
 
     // ── Otorgar puntos por un producto ────────────────────────────────
     if (action === 'grant_product') {

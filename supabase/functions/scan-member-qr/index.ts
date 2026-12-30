@@ -90,6 +90,19 @@ serve(async req => {
       });
     }
 
+    // El QR de socio solo valida consumiciones si el pub activó el modo QR.
+    const { data: pubRow } = await supabase
+      .from('pubs')
+      .select('validation_mode')
+      .eq('id', pubId)
+      .single();
+    if (pubRow?.validation_mode !== 'qr') {
+      return new Response(JSON.stringify({ error: 'qr_mode_disabled' }), {
+        status: 403,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     const { data: memberToken } = await supabase
       .from('member_qr_tokens')
       .select('user_id')
